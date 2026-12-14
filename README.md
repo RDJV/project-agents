@@ -33,7 +33,7 @@ The skill is also available as `/project-agents:generate-project-agents`.
 ## Install from this repository
 
 ```text
-/plugin marketplace add <git URL of this repository>
+/plugin marketplace add RDJV/project-agents
 /plugin install project-agents@project-agents-marketplace
 ```
 
@@ -43,14 +43,14 @@ To enable it for everyone who works in a project, add this to that project's `.c
 {
   "extraKnownMarketplaces": {
     "project-agents-marketplace": {
-      "source": { "source": "git", "url": "<git URL of this repository>" }
+      "source": { "source": "github", "repo": "RDJV/project-agents" }
     }
   },
   "enabledPlugins": { "project-agents@project-agents-marketplace": true }
 }
 ```
 
-This repository is private, so everyone who installs the plugin needs read access to it.
+To update to the latest version later, run `/plugin marketplace update project-agents-marketplace`.
 
 ## Requirements
 
