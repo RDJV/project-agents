@@ -70,4 +70,7 @@ The scripts and validators are tested. The plugin as a whole has not yet been ru
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE).
+
+Copyright 2026 Roland Ossevoort. If you redistribute this plugin or build on it, keep the [NOTICE](NOTICE) file
+with your version and credit Roland Ossevoort as the original author.
