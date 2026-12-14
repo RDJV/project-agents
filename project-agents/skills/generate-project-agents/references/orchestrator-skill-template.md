@@ -1,0 +1,163 @@
+# Orchestrator skill template
+
+Write this to `.claude/skills/<project-slug>-workflow/SKILL.md` (`<project-slug>` is the `slug` of the root entry in the scan).
+
+How to fill it in:
+
+- Replace every `{{placeholder}}`. Leave no `{{` in the result; the validator fails on it.
+- Lines and sections tagged `[workspace]` are for workspace mode only; lines tagged `[single]` for single repo and monorepo. Keep the ones for your mode, delete the others, and remove the tags.
+- Keep one "Specialist hooks" line per specialist or implementer you created and delete the rest. Every agent in the Team table must be used in a phase or a hook; the validator warns about agents that are only listed.
+- The Team table must stay under a `## Team` heading with the agent name in backticks in the first column and the model in the last; the validator compares it with the agent files. Don't put repo names in backticks in the first column of other tables.
+- Write `description` as a `>-` block, and keep the frontmatter model-invocable (no `disable-model-invocation`), so the skill starts on its own when someone asks to plan or build something.
+- The generated skill must stand on its own; it can't rely on this generator being installed.
+
+---
+
+````markdown
+---
+name: {{project-slug}}-workflow
+description: >-
+  Plan-then-implement workflow for {{project name}} using the project's agent team. Use this whenever the user asks to
+  plan, pick up, implement, build, fix or refactor a ticket, issue, user story, feature or bug in this project, gives a
+  ticket key or issue link{{ such as "ABC-123", when the tracker key is known }}, or asks for an implementation plan,
+  even if they don't mention agents. Not for questions about the code or one-line changes.
+---
+
+# {{project name}} workflow
+
+Coordinates the agents in `.claude/agents/` through a plan phase, an approval point, implementation and verification.
+You (the main session) run this workflow, because only you can talk to the user; the agents do the focused work and
+report back to you.
+
+## Delegating and reading reports
+
+Give every delegation two extra lines, so all reports of one task share a name and can be found together:
+
+- `Subject:` the ticket or issue key (`{{ABC-123}}`); without one, a topic of two to five lowercase words with
+  hyphens that you choose once and reuse for the whole task.
+- `Date:` today's date as `YYYY-MM-DD`.
+
+Each agent writes its detailed report to `{{report dir}}/<agent>/v<version>-<subject>-<date>.md` and returns a
+short summary that starts with fixed lines. Act on those lines; open the report file only when you need the detail
+(for example the full plan to show the user, or the reasoning behind a blocking finding).
+
+- `Agent: <name> v<version>`: note it; the summary lists which agent versions did the work.
+- `Report: <path>`: note it for the summary. `Report: not written: <why>` means you save the agent's return to
+  that path yourself.
+- `Status: blocked` or `needs decision`: stop that step. Resolve the question, asking the user when it is theirs to
+  decide, then delegate again. Don't work around it.
+- `Scope: larger than planned`: pause and go back to the user with what the agent found before continuing.
+- `Verdict: changes required` (code-reviewer): fix the Blocking items and review again.
+- `Security-sensitive: yes` (code-reviewer): run `security-dependency-checker`.
+- `Size:` (planner): use it to correct your own size estimate.
+
+A return without its `Agent:`, `Status:` and `Report:` lines is incomplete: ask the agent to report in its fixed
+format.
+
+## Team
+
+| Agent | Role | Model |
+|---|---|---|
+| `planner` | Implementation plan | {{model}} |
+| `code-reviewer` | Reviews the diff | {{model}} |
+| `test-writer` | Tests for changed behavior | {{model}} |
+| `security-dependency-checker` | Dependencies and security-sensitive code | {{model}} |
+| `{{specialist or implementer}}` | {{role}} | {{model}} |
+
+[workspace]
+## Repositories
+
+| Repo | Path | Stack | Full check |
+|---|---|---|---|
+| {{repo}} | `{{path}}/` | {{stack}} | `cd {{path}} && {{command}}` |
+
+Sessions start in the workspace root, which is not inside a repo. Use `git -C <repo> ...` for git and
+`cd <repo> && ...` for builds and tests, and pass commands to agents in that form.
+
+## Size the work first
+
+The full workflow costs time and tokens, so match it to the task. Estimate after intake and correct the estimate when
+the planner reports its own `Size:` line.
+
+| Size | Typical signs | Route |
+|---|---|---|
+| **Small** | One or two files, clear fix, no design choice | No Explore, no `planner`. State a three-line plan and implement it yourself (even when implementers exist). Then one `code-reviewer` pass; `test-writer` only if behavior changed. |
+| **Medium** | Several files or one module, some design choices | Full workflow. Verify once, after all steps. |
+| **Large** | Several modules{{ or repos}}, a data migration, a breaking or security-relevant change | Full workflow. Verify after each logical group of steps, and always run `security-dependency-checker`. |
+
+When in doubt between two sizes, take the larger. If the user asks for a plan, always use `planner`.
+
+## Phase 1: Intake
+
+1. If the user gave a ticket key or link, fetch the ticket with the connected issue-tracker tool{{ (tracker name)}} if
+   there is one. If there isn't, ask the user to paste the description and acceptance criteria.
+2. Restate the goal and acceptance criteria in a few lines. If acceptance criteria are missing, say so; the planner
+   will list what it assumed.
+
+## Phase 2: Explore (medium and large)
+
+Use the built-in `Explore` agent to find the code the request touches, and pass the result to the planner so the
+planning model doesn't spend its context on searching.
+[workspace] Run one `Explore` per affected repo, in parallel.
+
+## Phase 3: Plan (medium and large)
+
+Delegate to `planner` with the ticket text, the acceptance criteria, the exploration results and any constraints the
+user gave. The planner returns a plan whose steps each name an owner (an agent or `main`).
+
+## Phase 4: Approval
+
+Show the plan (read it from the planner's report file when the return is too brief) and ask for approval before
+changing any project file. The user may adjust scope, reorder steps or reassign
+owners. Small tasks: show your three-line plan and continue unless the user objects. If the user only asked for a
+plan, stop here and offer to save it (for example to `docs/plans/<ticket>.md`).
+
+## Phase 5: Implement
+
+Work through the approved steps in order.
+
+- Steps owned by `main`: implement them yourself.
+- Steps owned by an agent: delegate with the step text, the relevant part of the plan and the files involved.
+- If a step turns out larger than planned or needs a decision, pause and ask the user instead of improvising.
+[workspace] - Steps in different repos may run in parallel only when neither depends on the other's result.
+
+### Specialist hooks
+
+- `{{repo}}-implementer`: owns the plan steps inside `{{path}}/` for medium and large tasks.
+- `api-contract-keeper`: runs right after the API side changes and before the consuming side is touched; consumer
+  steps wait for it. {{how the contract is regenerated, e.g. `cd web && pnpm generate:api`}}
+- `migration-specialist`: owns every step that adds or changes a database migration; runs before the code that needs
+  the new schema.
+- `error-investigator`: when the request starts from an error report or stack trace, run it in Phase 1 and give its
+  findings to the planner (or use them directly for a small fix).
+- `docs-writer`: runs in Phase 6, after the code is verified, when user-facing behavior or setup changed.
+
+## Phase 6: Verify
+
+When: small, once at the end (reviewer only, tests if behavior changed); medium, once after all steps; large, after
+each logical group of steps.
+
+1. `test-writer`: add or update tests for the changed behavior, run them, report results.
+2. `code-reviewer`: review the diff against the plan and the CLAUDE.md conventions.
+3. `security-dependency-checker`: when a dependency manifest or lockfile changed, when the reviewer reports
+   `Security-sensitive: yes`, and always for large tasks. `Highest severity: critical` or `high` is blocking.
+4. Fix blocking findings and verify again. After two rounds with blocking findings left, stop and show the user what
+   is still open.
+
+Before the summary, run the full check:
+[single] `{{full check command}}`
+[workspace] the "Full check" command of each affected repo.
+
+## Phase 7: Summary
+
+Report what changed{{ per repo}}, test results, review findings that remain (non-blocking), the agents that did the
+work with their versions and report files (for example "planner v1.0.0 — {{report dir}}/planner/v1.0.0-ABC-123-2026-01-15.md"),
+and a suggested commit message{{ in the project's convention, e.g. "ABC-123: <summary>"}}. Don't commit, push or open a merge request unless
+the user asks.
+
+## Skip the workflow when
+
+- The user asks a question about the code.
+- The change is a single obvious edit (typo, rename in one file, config value). Just make it.
+- The user explicitly says to skip planning. Still offer a `code-reviewer` pass at the end.
+````

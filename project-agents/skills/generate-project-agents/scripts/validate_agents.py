@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Validate generated Claude Code subagent files and, optionally, the generated workflow skill.
+
+Usage:
+    python validate_agents.py [AGENTS_DIR_OR_FILE ...] [--skill SKILL.md] [--claude-md CLAUDE.md] [--manifest FILE]
+    (default agents dir: .claude/agents)
+
+    --skill      also validate the generated workflow skill and its references to the agents
+    --claude-md  also check that the agent table in the managed block matches the agent files
+    --manifest   also check the agents against recorded user decisions (default: found automatically at
+                 .claude/generate-project-agents.json next to the agents directory)
+
+Exit code 0 when there are no errors (warnings allowed), 1 otherwise. Standard library only.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
+EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+COLORS = {"red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"}
+PERMISSION_MODES = {"default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan", "manual"}
+WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+EDIT_TOOLS = {"Edit", "MultiEdit", "NotebookEdit"}   # change existing files; Write alone is for the report file
+KNOWN_TOOLS = WRITE_TOOLS | {
+    "Read", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "NotebookRead", "Agent", "Task",
+    "TodoWrite", "TaskCreate", "TaskUpdate", "LSP", "BashOutput", "KillShell", "Monitor",
+}
+KNOWN_FIELDS = {
+    "name", "description", "tools", "disallowedTools", "model", "permissionMode", "maxTurns",
+    "autoCompactWindow", "skills", "mcpServers", "hooks", "memory", "background", "effort",
+    "isolation", "color", "initialPrompt", "omitClaudeMd", "experimental",
+}
+HELPER = "agent-team-builder"   # the skill's own helper: not part of the project team
+MARKER_RE = re.compile(r"<!--\s*generate-project-agents:\s*agent=(\S+)\s+version=(\d+\.\d+\.\d+)\s+skill=(\S+)\s*-->")
+REQUIRED_SECTIONS = ["Context", "How to work", "Output", "Boundaries"]
+READ_ONLY_HINT = ("planner", "review", "security", "investigator")
+
+
+def role_lines(name: str, writes: bool) -> list[str]:
+    lines = ["Status:", "Report:"]
+    if name == HELPER:
+        return lines + ["Task:", "Scope:", "Files changed:", "Checks run:"]
+    if "planner" in name:
+        lines += ["Size:", "Steps:"]
+    elif "review" in name:
+        lines += ["Verdict:", "Security-sensitive:", "Blocking:"]
+    elif "security" in name:
+        lines += ["Highest severity:", "Findings:"]
+    elif "investigator" in name:
+        lines += ["Root cause:", "Confidence:"]
+    elif "test" in name:
+        lines += ["Scope:", "Files changed:", "Tests run:", "Checks run:"]
+    elif writes:
+        lines += ["Scope:", "Files changed:", "Checks run:"]
+    return lines
+
+
+def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[list[str], list[str]]:
+    """Checks from references/agent-contracts.md, for agents this skill generated (they carry the marker)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    m = MARKER_RE.search(body)
+    if not m:
+        return errors, ["no version marker: contract checks skipped (a user-owned agent, or one generated before skill 1.2 that needs a rebuild)"]
+    if body.lstrip().find(m.group(0)) != 0:
+        errors.append("the version marker must be the first line under the frontmatter")
+    if m.group(1) != name:
+        errors.append(f"version marker says agent={m.group(1)}, but the name is '{name}'")
+    version = m.group(2)
+
+    headings = re.findall(r"^##\s+(.+?)\s*$", strip_fences(body), flags=re.M)
+    if headings != REQUIRED_SECTIONS:
+        errors.append(f"sections must be exactly {REQUIRED_SECTIONS} in that order (use ### for anything else); "
+                      f"found {headings}")
+        return errors, warnings
+    output, bounds, how = section(body, "Output"), section(body, "Boundaries"), section(body, "How to work")
+
+    report_line = f"Agent: {name} v{version}"
+    if report_line not in output:
+        found = re.search(r"Agent:\s*\S+\s+v[\d.]+", output)
+        errors.append(f"Output must start the report with '{report_line}'"
+                      + (f" (found '{found.group(0)}')" if found else ""))
+    base_tools = {t.split("(", 1)[0].strip() for t in tools}
+    denied = {t.split("(", 1)[0].strip() for t in as_list(fm.get("disallowedTools"))}
+    writes = (not tools and not (EDIT_TOOLS & denied)) or bool(base_tools & EDIT_TOOLS)
+    can_write_report = (not tools and "Write" not in denied) or "Write" in base_tools
+    for label in role_lines(name, writes):
+        if not re.search(rf"^\s*{re.escape(label)}", output, flags=re.M):
+            errors.append(f"Output is missing the fixed report line '{label}'")
+    if "<" in report_line or re.search(r"v<version>", output):
+        errors.append("Output still contains the '<version>' placeholder")
+
+    first = re.search(r"^\s*1\.\s+(.*)$", how, flags=re.M)
+    if not first or "CLAUDE.md" not in first.group(1):
+        errors.append("the first step of 'How to work' must be reading CLAUDE.md")
+    if writes and "Before you report, run" not in how:
+        errors.append("a code-changing agent needs the self-check in 'How to work' ('Before you report, run ...')")
+    report_step = re.search(r"Write your detailed report to `([^`]+)`", how)
+    if not report_step:
+        errors.append("'How to work' must end with the report-file step ('Write your detailed report to `...`')")
+    else:
+        path = report_step.group(1)
+        if f"/{name}/v{version}-<subject>-<date>.md" not in path:
+            errors.append(f"report path must end with '/{name}/v{version}-<subject>-<date>.md' (found '{path}')")
+        if "<report dir>" in path:
+            errors.append("report path still contains the '<report dir>' placeholder")
+    if "### Report file" not in body:
+        errors.append("missing the '### Report file' subsection (naming rules and report template)")
+    if not can_write_report:
+        warnings.append("this agent has no Write tool, so it can't save its report; the workflow must save it")
+    if "Never overwrite or edit an earlier report" not in bounds:
+        errors.append("Boundaries is missing the no-overwrite rule for reports")
+    for needle, what in (("Never commit, push", "the no-commit rule"),
+                         ("Scope: larger than planned", "the scope rule"),
+                         ("Status: blocked", "the stop-and-report rule"),
+                         ("Report only what you did and verified", "the verified-only rule")):
+        if needle not in bounds:
+            errors.append(f"Boundaries is missing {what} (copy the fixed block from agent-contracts.md)")
+    if not writes and name != HELPER:
+        if "The only file you create is your report" not in bounds:
+            errors.append("a report-only agent needs the 'The only file you create is your report' rule in Boundaries")
+        if "Bash" in base_tools and "read-only commands only" not in bounds:
+            errors.append("a report-only agent with Bash must list its allowed commands in Boundaries")
+    if writes and any(h in name for h in READ_ONLY_HINT):
+        warnings.append("this role is meant to be read-only, but it can edit files")
+    return errors, warnings
+
+
+def strip_fences(text: str) -> str:
+    return re.sub(r"^```.*?^```\s*$", "", text, flags=re.M | re.S)
+
+
+SETTINGS: dict = {}   # agent name -> frontmatter, filled while validating
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+TRIGGER_RE = re.compile(r"\b(use|used|invoke|delegate)\b.*\b(when|after|before|whenever|for)\b|proactively", re.I | re.S)
+BLOCK_INDICATORS = (">", ">-", "|", "|-", ">+", "|+")
+
+
+def yaml_scalar_problem(val: str) -> str | None:
+    """Why a single-line, unquoted value would break or change meaning in a real YAML parser."""
+    if not val or val[0] in "'\"[{" or val in BLOCK_INDICATORS:
+        return None
+    if re.search(r":(\s|$)", val):
+        return "contains ': ' (YAML reads that as a nested key)"
+    if re.search(r"\s#", val):
+        return "contains ' #' (YAML drops the rest as a comment)"
+    if val[0] in "*&!|>%@`#" or val.startswith(("- ", "? ")):
+        return f"starts with '{val[0]}', which has a special meaning in YAML"
+    return None
+
+
+def parse_frontmatter(text: str):
+    """Minimal YAML subset: scalars, quoted scalars, folded/literal blocks, simple lists.
+    Returns (data, body, problems); data is None when there is no frontmatter."""
+    text = text.lstrip("﻿").replace("\r\n", "\n")
+    if not text.startswith("---"):
+        return None, text, []
+    end = re.search(r"^---\s*$", text[3:], flags=re.M)
+    if not end:
+        return None, text, []
+    raw = text[3:3 + end.start()]
+    body = text[3 + end.end():]
+    data: dict = {}
+    problems: list[str] = []
+    lines = raw.splitlines()
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", lines[i])
+        if not m:
+            if lines[i].strip() and not lines[i].lstrip().startswith("#"):
+                problems.append(f"can't parse frontmatter line: {lines[i].strip()[:60]!r}")
+            i += 1
+            continue
+        key, val = m.group(1), m.group(2).strip()
+        if key in data:
+            problems.append(f"field '{key}' appears twice")
+        if val in BLOCK_INDICATORS:
+            block = []
+            i += 1
+            while i < len(lines) and (lines[i].startswith((" ", "\t")) or not lines[i].strip()):
+                block.append(lines[i].strip())
+                i += 1
+            data[key] = (" " if val.startswith(">") else "\n").join(b for b in block if b).strip()
+            continue
+        if val == "":
+            items = []
+            i += 1
+            while i < len(lines) and (re.match(r"^\s+-\s+", lines[i]) or re.match(r"^\s+\S", lines[i])):
+                if re.match(r"^\s+-\s+", lines[i]):
+                    items.append(re.sub(r"^\s+-\s+", "", lines[i]).strip().strip("'\""))
+                i += 1  # nested mappings (hooks, mcpServers) are skipped
+            data[key] = items if items else ""
+            continue
+        issue = yaml_scalar_problem(val)
+        if issue:
+            problems.append(f"'{key}' {issue}; wrap the value in quotes or use a '>-' block")
+        if val.startswith("[") and val.endswith("]"):
+            data[key] = [v.strip().strip("'\"") for v in val[1:-1].split(",") if v.strip()]
+        else:
+            data[key] = val.strip("'\"")
+        i += 1
+    return data, body, problems
+
+
+def as_list(v) -> list[str]:
+    if isinstance(v, list):
+        return v
+    return [t.strip() for t in str(v).split(",") if t.strip()] if v else []
+
+
+def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    fm, body, problems = parse_frontmatter(text)
+    if fm is None:
+        return ["missing or unterminated YAML frontmatter (--- ... ---)"], warnings
+    errors.extend(problems)
+
+    for key in fm:
+        if key not in KNOWN_FIELDS:
+            warnings.append(f"unknown frontmatter field '{key}'")
+
+    name = fm.get("name", "")
+    if name:
+        SETTINGS[name] = fm
+    if not name:
+        errors.append("missing required field 'name'")
+    else:
+        if ":" in name:
+            errors.append(f"name '{name}' contains ':' (reserved for plugin-scoped names)")
+        elif not NAME_RE.match(name):
+            warnings.append(f"name '{name}' is not lowercase-with-hyphens")
+        if name in names:
+            errors.append(f"name '{name}' is also used by {names[name]}")
+        else:
+            names[name] = path.name
+
+    desc = fm.get("description", "")
+    if not desc:
+        errors.append("missing required field 'description'")
+    else:
+        if len(desc) < 60:
+            warnings.append("description is very short; say concretely when to delegate")
+        if len(desc) > 500:
+            warnings.append(f"description is long ({len(desc)} chars); aim for about 400")
+        if not TRIGGER_RE.search(desc):
+            warnings.append("description doesn't say when to use the agent (e.g. 'Use proactively when ...')")
+
+    model = fm.get("model")
+    if model and model not in MODELS and not str(model).startswith("claude-"):
+        errors.append(f"unknown model '{model}' (expected one of {sorted(MODELS)} or a full model id)")
+    effort = fm.get("effort")
+    if effort and effort not in EFFORTS:
+        errors.append(f"unknown effort '{effort}' (expected one of {sorted(EFFORTS)})")
+    mode = fm.get("permissionMode")
+    if mode and mode not in PERMISSION_MODES:
+        errors.append(f"unknown permissionMode '{mode}'")
+    if mode == "bypassPermissions":
+        warnings.append("permissionMode bypassPermissions is never applied to subagents; remove it")
+    color = fm.get("color")
+    if color and color not in COLORS:
+        warnings.append(f"unknown color '{color}'")
+
+    tools = as_list(fm.get("tools"))
+    for field in ("tools", "disallowedTools"):
+        for tool in as_list(fm.get(field)):
+            base = tool.split("(", 1)[0].strip()
+            if base == "Skill" and field == "tools":
+                warnings.append("use the 'skills' field to preload skills instead of listing 'Skill' in tools")
+            elif not (base in KNOWN_TOOLS or base.startswith("mcp__")):
+                warnings.append(f"{field}: '{tool}' is not a known built-in tool; check the spelling")
+    if "tools" in fm and not tools:
+        errors.append("'tools' is present but empty; omit it to inherit all tools")
+    if mode == "plan" and WRITE_TOOLS & {t.split("(", 1)[0].strip() for t in tools}:
+        warnings.append("permissionMode 'plan' keeps the agent from writing files, including its report")
+
+    if len(body.strip()) < 80:
+        errors.append("system prompt (body) is missing or nearly empty")
+    if "{{" in text:
+        errors.append("unfilled {{placeholder}} left in the file")
+    if name and not errors:
+        e, w = check_contract(name, body, tools, fm)
+        errors += e
+        warnings += w
+    return errors, warnings
+
+
+def validate_skill(path: Path, agent_names: list[str]) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    fm, body, problems = parse_frontmatter(text)
+    if fm is None:
+        return ["missing or unterminated YAML frontmatter (--- ... ---)"], warnings
+    errors.extend(problems)
+    desc = fm.get("description", "")
+    if not desc:
+        errors.append("missing 'description' (Claude uses it to decide when to start the workflow)")
+    elif len(desc) + len(str(fm.get("when_to_use", ""))) > 1536:
+        errors.append("description + when_to_use exceed 1536 characters and will be truncated")
+    name = fm.get("name")
+    if name and name != path.parent.name:
+        warnings.append(f"name '{name}' differs from the folder name '{path.parent.name}'")
+    if str(fm.get("disable-model-invocation", "")).lower() == "true":
+        warnings.append("disable-model-invocation is true, so the workflow won't start automatically")
+    if "{{" in text:
+        errors.append("unfilled {{placeholder}} left in the file")
+    if re.search(r"^\[(workspace|single)\]", body, flags=re.M):
+        errors.append("template tag [workspace] or [single] left in the file")
+    team = section(body, "Team")
+    if not team:
+        warnings.append("no '## Team' section listing the agents")
+    agent_names = [a for a in agent_names if a != HELPER]
+    for label in ("Status:", "Report:", "Verdict:", "Security-sensitive:", "Size:", "Subject:", "Date:"):
+        if label not in body:
+            warnings.append(f"the workflow never mentions '{label}'")
+    for agent in agent_names:
+        uses = body.count(f"`{agent}`")
+        if uses == 0:
+            warnings.append(f"agent '{agent}' is not mentioned in the workflow")
+        elif uses == body_count(team, agent):
+            warnings.append(f"agent '{agent}' is listed in the Team table but no phase says when to use it")
+    e, w = check_agent_table(team, agent_names, "workflow Team table")
+    return errors + e, warnings + w
+
+
+def section(body: str, heading: str) -> str:
+    m = re.search(rf"^##+\s+{re.escape(heading)}\b.*?$(.*?)(?=^##\s|\Z)", body, flags=re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def body_count(text: str, agent: str) -> int:
+    return text.count(f"`{agent}`")
+
+
+def check_agent_table(text: str, agent_names: list[str], where: str) -> tuple[list[str], list[str]]:
+    """Rows like | `name` | ... | model | must name existing agents and show the model the agent file has."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    for row in re.findall(r"^\|\s*`([a-z0-9][a-z0-9-]*)`\s*\|(.*)\|\s*$", text, flags=re.M):
+        ref, rest = row
+        if ref in ("main", "Explore"):
+            continue
+        if ref not in agent_names:
+            errors.append(f"{where} lists agent '{ref}', which doesn't exist in the agents directory")
+            continue
+        shown = rest.split("|")[-1].strip().strip("`").lower()
+        actual = str(SETTINGS.get(ref, {}).get("model", "")).lower()
+        if shown in MODELS and actual and shown != actual:
+            errors.append(f"{where} says '{ref}' runs on {shown}, but its agent file says {actual}")
+    return errors, warnings
+
+
+def validate_claude_md(path: Path, agent_names: list[str]) -> tuple[list[str], list[str]]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    begin, end = "<!-- BEGIN generate-project-agents -->", "<!-- END generate-project-agents -->"
+    if begin not in text or end not in text:
+        return ["no managed block"], []
+    block = text[text.index(begin):text.index(end)]
+    agent_names = [a for a in agent_names if a != HELPER]
+    errors, warnings = check_agent_table(section(block, "Agent team"), agent_names, "CLAUDE.md agent table")
+    for agent in agent_names:
+        if f"`{agent}`" not in block:
+            warnings.append(f"agent '{agent}' is not mentioned in the managed block")
+    return errors, warnings
+
+
+def validate_decisions(manifest: Path, agent_names: list[str]) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    try:
+        dec = json.loads(manifest.read_text(encoding="utf-8")).get("decisions", {})
+    except (OSError, ValueError) as exc:
+        return [f"can't read manifest: {exc}"], []
+    for name in dec.get("rejected", {}):
+        if name in agent_names:
+            errors.append(f"agent '{name}' exists, but the user rejected it ({dec['rejected'][name]})")
+    for name, pairs in dec.get("overrides", {}).items():
+        if name not in SETTINGS:
+            continue
+        for key, value in pairs.items():
+            actual = SETTINGS[name].get(key)
+            actual = ", ".join(actual) if isinstance(actual, list) else str(actual or "")
+            if actual.replace(" ", "") != str(value).replace(" ", ""):
+                errors.append(f"agent '{name}': user set {key}={value}, but the file has {key}={actual or '(unset)'}")
+    return errors, []
+
+
+def report(path: Path, errors: list[str], warnings: list[str]) -> int:
+    status = "FAIL" if errors else ("WARN" if warnings else "OK  ")
+    print(f"{status} {path}")
+    for e in errors:
+        print(f"     error:   {e}")
+    for w in warnings:
+        print(f"     warning: {w}")
+    return len(errors)
+
+
+def main(argv: list[str]) -> int:
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return 0
+    opts: dict = {}
+    for flag in ("--skill", "--claude-md", "--manifest"):
+        while flag in argv:
+            i = argv.index(flag)
+            if i + 1 >= len(argv):
+                print(f"{flag} needs a path")
+                return 2
+            opts.setdefault(flag, []).append(Path(argv[i + 1]))
+            argv = argv[:i] + argv[i + 2:]
+    skill = opts.get("--skill", [None])[0]
+    dirs = [Path(a) for a in argv] or [Path(".claude/agents")]
+    files: list[Path] = []
+    for d in dirs:
+        if d.is_file():
+            files.append(d)
+        elif d.is_dir():
+            files.extend(sorted(d.rglob("*.md")))
+        else:
+            print(f"ERROR {d}: not found")
+            return 1
+    if not files:
+        print("No agent files found.")
+        return 1
+
+    names: dict = {}
+    total = 0
+    for f in files:
+        total += report(f, *validate_agent(f, names))
+    if skill is not None:
+        if not skill.is_file():
+            print(f"ERROR {skill}: not found")
+            return 1
+        total += report(skill, *validate_skill(skill, sorted(names)))
+    for md in opts.get("--claude-md", []):
+        if not md.is_file():
+            print(f"ERROR {md}: not found")
+            return 1
+        total += report(md, *validate_claude_md(md, sorted(names)))
+    manifest = opts.get("--manifest", [None])[0]
+    if manifest is None:
+        for d in dirs:
+            candidate = (d if d.is_dir() else d.parent).parent / "generate-project-agents.json"
+            if candidate.is_file():
+                manifest = candidate
+                break
+    if manifest is not None and manifest.is_file():
+        total += report(manifest, *validate_decisions(manifest, sorted(names)))
+    print(f"\n{len(files)} agent file(s){' + 1 skill' if skill else ''}, {total} error(s).")
+    return 1 if total else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

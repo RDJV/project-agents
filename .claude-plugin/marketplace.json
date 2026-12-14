@@ -1,0 +1,12 @@
+{
+  "name": "project-agents-marketplace",
+  "description": "Marketplace for the project-agents plugin",
+  "owner": { "name": "Roland" },
+  "plugins": [
+    {
+      "name": "project-agents",
+      "source": "./project-agents",
+      "description": "Generates a tailored team of Claude Code subagents for a repository or workspace, wires them into CLAUDE.md and adds a plan-then-implement workflow skill."
+    }
+  ]
+}
