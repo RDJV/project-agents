@@ -121,14 +121,14 @@ keeps the main session's context small; the file keeps the reasoning and evidenc
 
 - `<report dir>`: `docs/agents` unless the user chose another place (recorded with `manifest.py setting`). In a
   workspace it is relative to the directory the session starts in.
-- `<subject>`: the ticket or issue key when there is one (`ELA-123`, `issue-42`); otherwise a topic of two to five
+- `<subject>`: the ticket or issue key when there is one (`PROJ-123`, `issue-42`); otherwise a topic of two to five
   lowercase words with hyphens (`order-export-timeout`). The workflow passes it as `Subject:` in the delegation; an
   agent called without one derives it from the task.
 - `<date>`: `YYYY-MM-DD`. The workflow passes it as `Date:`; without it the agent takes the system date.
 - A second report for the same subject on the same day gets `-2`, `-3` … before `.md`. Nothing is overwritten.
 
-Examples: `docs/agents/planner/v1.0.0-ELA-123-2026-12-13.md`,
-`docs/agents/code-reviewer/v1.1.0-ELA-123-2026-12-13-2.md`.
+Examples: `docs/agents/planner/v1.0.0-PROJ-123-2026-12-13.md`,
+`docs/agents/code-reviewer/v1.1.0-PROJ-123-2026-12-13-2.md`.
 
 **Template.** The same for every agent; the "Details" section carries the role's full content.
 
