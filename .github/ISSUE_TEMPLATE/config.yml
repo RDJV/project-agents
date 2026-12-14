@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Send feedback from Claude Code
+    url: https://github.com/RDJV/project-agents#sharing-feedback-with-the-maintainer
+    about: The plugin can draft this for you with /project-agents:feedback. You approve the text before anything is posted.

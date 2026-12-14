@@ -18,6 +18,9 @@ import difflib
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _paths import norm_path  # noqa: E402
+
 BEGIN = "<!-- BEGIN generate-project-agents -->"
 END = "<!-- END generate-project-agents -->"
 
@@ -51,7 +54,7 @@ def normalize_block(block: str) -> str:
 
 def plan(target: Path, block_src: str):
     """Returns (old_text, new_text, newline, action) or raises ValueError."""
-    block_text = sys.stdin.read() if block_src == "-" else Path(block_src).read_text(encoding="utf-8")
+    block_text = sys.stdin.read() if block_src == "-" else norm_path(block_src).read_text(encoding="utf-8")
     block = normalize_block(block_text)
     if not target.exists():
         return "", block + "\n", "\n", "created"
@@ -99,7 +102,7 @@ def show(target: Path) -> int:
 def check(targets: list[str]) -> int:
     bad = 0
     for t in targets:
-        p = Path(t)
+        p = norm_path(t)
         if not p.exists():
             print(f"FAIL {t}: not found")
             bad += 1
@@ -117,11 +120,11 @@ def check(targets: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[0] == "apply":
-        return apply(Path(argv[1]), argv[2])
+        return apply(norm_path(argv[1]), argv[2])
     if len(argv) >= 3 and argv[0] == "diff":
-        return apply(Path(argv[1]), argv[2], dry_run=True)
+        return apply(norm_path(argv[1]), argv[2], dry_run=True)
     if len(argv) == 2 and argv[0] == "show":
-        return show(Path(argv[1]))
+        return show(norm_path(argv[1]))
     if len(argv) >= 2 and argv[0] == "check":
         return check(argv[1:])
     print(__doc__)

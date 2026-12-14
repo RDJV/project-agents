@@ -10,6 +10,10 @@ Usage:
     --manifest   also check the agents against recorded user decisions (default: found automatically at
                  .claude/generate-project-agents.json next to the agents directory)
 
+A project with its own report convention stores it as the manifest setting report_pattern; generated
+agents are then checked against that pattern in place of the default report path. Hand-built agents
+(no version marker) get the frontmatter checks only: the generator contract does not apply to them.
+
 Exit code 0 when there are no errors (warnings allowed), 1 otherwise. Standard library only.
 """
 from __future__ import annotations
@@ -18,6 +22,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _paths import norm_path  # noqa: E402
 
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
@@ -65,7 +72,7 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
     warnings: list[str] = []
     m = MARKER_RE.search(body)
     if not m:
-        return errors, ["no version marker: contract checks skipped (a user-owned agent, or one generated before skill 1.2 that needs a rebuild)"]
+        return errors, ["no version marker: contract checks skipped (a hand-built agent, which follows the project's own conventions, or one generated before skill 1.2 that needs a rebuild)"]
     if body.lstrip().find(m.group(0)) != 0:
         errors.append("the version marker must be the first line under the frontmatter")
     if m.group(1) != name:
@@ -104,7 +111,12 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
         errors.append("'How to work' must end with the report-file step ('Write your detailed report to `...`')")
     else:
         path = report_step.group(1)
-        if f"/{name}/v{version}-<subject>-<date>.md" not in path:
+        pattern = PROJECT_SETTINGS.get("report_pattern") if name != HELPER else None
+        if pattern:
+            expected = pattern.replace("<agent>", name).replace("<version>", version)
+            if path != expected:
+                errors.append(f"report path must be '{expected}' (the project's report_pattern; found '{path}')")
+        elif f"/{name}/v{version}-<subject>-<date>.md" not in path:
             errors.append(f"report path must end with '/{name}/v{version}-<subject>-<date>.md' (found '{path}')")
         if "<report dir>" in path:
             errors.append("report path still contains the '<report dir>' placeholder")
@@ -135,6 +147,7 @@ def strip_fences(text: str) -> str:
 
 
 SETTINGS: dict = {}   # agent name -> frontmatter, filled while validating
+PROJECT_SETTINGS: dict = {}   # the manifest's settings (report_pattern, language, versioning ...)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 TRIGGER_RE = re.compile(r"\b(use|used|invoke|delegate)\b.*\b(when|after|before|whenever|for)\b|proactively", re.I | re.S)
 BLOCK_INDICATORS = (">", ">-", "|", "|-", ">+", "|+")
@@ -411,10 +424,10 @@ def main(argv: list[str]) -> int:
             if i + 1 >= len(argv):
                 print(f"{flag} needs a path")
                 return 2
-            opts.setdefault(flag, []).append(Path(argv[i + 1]))
+            opts.setdefault(flag, []).append(norm_path(argv[i + 1]))
             argv = argv[:i] + argv[i + 2:]
     skill = opts.get("--skill", [None])[0]
-    dirs = [Path(a) for a in argv] or [Path(".claude/agents")]
+    dirs = [norm_path(a) for a in argv] or [Path(".claude/agents")]
     files: list[Path] = []
     for d in dirs:
         if d.is_file():
@@ -427,6 +440,21 @@ def main(argv: list[str]) -> int:
     if not files:
         print("No agent files found.")
         return 1
+
+    manifest = opts.get("--manifest", [None])[0]
+    if manifest is None:
+        for d in dirs:
+            candidate = (d if d.is_dir() else d.parent).parent / "generate-project-agents.json"
+            if candidate.is_file():
+                manifest = candidate
+                break
+    SETTINGS.clear()
+    PROJECT_SETTINGS.clear()
+    if manifest is not None and manifest.is_file():
+        try:
+            PROJECT_SETTINGS.update(json.loads(manifest.read_text(encoding="utf-8")).get("settings") or {})
+        except (OSError, ValueError):
+            pass   # validate_decisions reports an unreadable manifest
 
     names: dict = {}
     total = 0
@@ -442,13 +470,6 @@ def main(argv: list[str]) -> int:
             print(f"ERROR {md}: not found")
             return 1
         total += report(md, *validate_claude_md(md, sorted(names)))
-    manifest = opts.get("--manifest", [None])[0]
-    if manifest is None:
-        for d in dirs:
-            candidate = (d if d.is_dir() else d.parent).parent / "generate-project-agents.json"
-            if candidate.is_file():
-                manifest = candidate
-                break
     if manifest is not None and manifest.is_file():
         total += report(manifest, *validate_decisions(manifest, sorted(names)))
     print(f"\n{len(files)} agent file(s){' + 1 skill' if skill else ''}, {total} error(s).")

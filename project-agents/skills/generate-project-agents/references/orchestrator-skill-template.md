@@ -10,6 +10,12 @@ How to fill it in:
 - The Team table must stay under a `## Team` heading with the agent name in backticks in the first column and the model in the last; the validator compares it with the agent files. Don't put repo names in backticks in the first column of other tables.
 - Write `description` as a `>-` block, and keep the frontmatter model-invocable (no `disable-model-invocation`), so the skill starts on its own when someone asks to plan or build something.
 - The generated skill must stand on its own; it can't rely on this generator being installed.
+- Write the skill in the project's language (`settings.language`). Keep the labels it reads from the agents' returns
+  (`Status:`, `Verdict:`, `Security-sensitive:`, `Size:` … and their values) and the `## Team` heading in English.
+- When the project has a `report_pattern`, use it wherever the template shows
+  `{{report dir}}/<agent>/v<version>-<subject>-<date>.md`.
+- Don't generate this skill when the project already has its own workflow skill (see `claude.skill_details` in the
+  scan) unless the user asks for it; two skills that claim the same requests make it unpredictable which one starts.
 
 ---
 

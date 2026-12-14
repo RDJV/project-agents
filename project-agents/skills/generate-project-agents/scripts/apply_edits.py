@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Apply the edits an audit proposed, all of them or only the findings the user approved.
+
+Usage:
+    python apply_edits.py ROOT EDITS_JSON [--ids A1,A3,...] [--dry-run] [--skip-failed]
+
+EDITS_JSON is the edits file the helper's `edits` task writes next to the audit report:
+
+    {
+      "audit_report": "docs/team-audit/2026-12-14-team-audit.md",
+      "edits": [
+        {"id": "A1", "file": ".claude/agents/reviewer.md", "old": "npm run lint", "new": "pnpm lint"},
+        {"id": "A4", "file": ".claude/agents/new-role.md", "create": true, "new": "<whole file>"},
+        {"id": "A7", "file": ".claude/agents/old-role.md", "delete": true}
+      ],
+      "follow_up": [
+        {"for": ["A1"], "file": ".claude/agents/reviewer.md", "old": "Version: reviewer 1.2", "new": "Version: reviewer 1.3"},
+        {"for": ["A1"], "file": ".claude/CHANGELOG.md", "append": true, "new": "- reviewer 1.3: lint command corrected"}
+      ]
+    }
+
+- `old` must occur exactly once in the file as it is when the edit is applied (edits to one file run in
+  order). To insert text in the middle, put an existing line in `old` and repeat it in `new`.
+- `"append": true` adds `new` as new lines at the end of an existing file; no `old` is needed. Several
+  appends to one file land in the order they are listed. Use it for a changelog that grows at the bottom.
+- `follow_up` holds the edits that belong to the project's own bookkeeping (version line, changelog). One
+  is applied when at least one of its `for` ids is applied; a warning follows when not all of them were,
+  because its text may then mention a finding that was left out. Write one follow-up per finding (one id
+  in `for`) wherever the bookkeeping allows it, so a subset chosen with --ids takes along exactly its own.
+- Nothing is written unless every selected edit can be applied; --skip-failed applies the findings that
+  can be applied in full and leaves out the rest. --dry-run writes nothing and prints a diff.
+- Line endings of existing files are kept. Files outside ROOT are refused.
+
+Exit code 0 when everything selected was applied (or would be, with --dry-run), 1 otherwise.
+Standard library only.
+"""
+from __future__ import annotations
+
+import difflib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _paths import norm_path  # noqa: E402
+
+
+class EditError(Exception):
+    pass
+
+
+def target_path(root: Path, name) -> Path:
+    if not isinstance(name, str) or not name.strip():
+        raise EditError("the edit has no 'file'")
+    path = norm_path(name)
+    path = (path if path.is_absolute() else root / path).resolve()
+    if path != root and root not in path.parents:
+        raise EditError(f"{name} is outside the project root")
+    return path
+
+
+def read(path: Path) -> tuple[str, str]:
+    raw = path.read_bytes().decode("utf-8")
+    return raw.replace("\r\n", "\n"), "\r\n" if "\r\n" in raw else "\n"
+
+
+def apply_one(edit: dict, root: Path, state: dict) -> None:
+    """Apply one edit to the in-memory state: path -> [text or None when deleted, newline, existed before]."""
+    path = target_path(root, edit.get("file"))
+    if path not in state:
+        if path.is_file():
+            text, newline = read(path)
+            state[path] = [text, newline, True]
+        else:
+            state[path] = [None, "\n", False]
+    entry = state[path]
+    new = edit.get("new")
+    if edit.get("delete"):
+        if entry[0] is None:
+            raise EditError(f"{edit['file']}: can't delete a file that doesn't exist")
+        entry[0] = None
+        return
+    if not isinstance(new, str):
+        raise EditError(f"{edit.get('file')}: the edit has no 'new' text")
+    new = new.replace("\r\n", "\n")
+    if edit.get("create"):
+        if entry[0] is not None:
+            raise EditError(f"{edit['file']}: already exists, so it can't be created")
+        entry[0] = new
+        return
+    if edit.get("append"):
+        if entry[0] is None:
+            raise EditError(f"{edit['file']}: file not found, so nothing can be appended (use \"create\": true)")
+        entry[0] = entry[0].rstrip("\n") + "\n" + new.strip("\n") + "\n"
+        return
+    old = edit.get("old")
+    if not isinstance(old, str) or not old:
+        raise EditError(f"{edit.get('file')}: the edit needs a non-empty 'old' (or \"create\": true)")
+    old = old.replace("\r\n", "\n")
+    if entry[0] is None:
+        raise EditError(f"{edit['file']}: file not found")
+    count = entry[0].count(old)
+    if count != 1:
+        raise EditError(f"{edit['file']}: 'old' text occurs {count} times, it must occur exactly once "
+                        f"({old.strip().splitlines()[0][:60]!r})")
+    entry[0] = entry[0].replace(old, new)
+
+
+def edit_ids(edit: dict) -> list[str]:
+    ids = edit.get("for") if "for" in edit else edit.get("id")
+    return [str(i) for i in (ids if isinstance(ids, list) else [ids]) if i]
+
+
+def main(argv: list[str]) -> int:
+    flags = {a for a in argv if a in ("--dry-run", "--skip-failed", "-h", "--help")}
+    argv = [a for a in argv if a not in flags]
+    wanted = None
+    if "--ids" in argv:
+        i = argv.index("--ids")
+        if i + 1 >= len(argv):
+            print("--ids needs a list such as A1,A3")
+            return 2
+        wanted = {x.strip() for x in argv[i + 1].replace(";", ",").split(",") if x.strip()}
+        argv = argv[:i] + argv[i + 2:]
+    if flags & {"-h", "--help"} or len(argv) != 2:
+        print(__doc__)
+        return 0 if flags & {"-h", "--help"} else 2
+    root = norm_path(argv[0]).resolve()
+    edits_file = norm_path(argv[1])
+    if not root.is_dir():
+        print(f"error: {root} is not a directory")
+        return 1
+    try:
+        data = json.loads(edits_file.read_text(encoding="utf-8"))
+        edits, follow_up = data.get("edits") or [], data.get("follow_up") or []
+        if not isinstance(edits, list) or not isinstance(follow_up, list):
+            raise ValueError("'edits' and 'follow_up' must be lists")
+    except (OSError, ValueError, AttributeError) as exc:
+        print(f"error: can't read the edits file: {exc}")
+        return 1
+
+    known = {i for e in edits for i in edit_ids(e)}
+    unknown = sorted((wanted or set()) - known)
+    selected = [i for i in sorted(known, key=lambda x: (len(x), x)) if wanted is None or i in wanted]
+    results: dict[str, str] = {i: "not in the edits file" for i in unknown}
+
+    state: dict = {}
+    applied: list[str] = []
+    for fid in selected:
+        trial = {k: list(v) for k, v in state.items()}
+        try:
+            for e in edits:
+                if fid in edit_ids(e):
+                    apply_one(e, root, trial)
+        except EditError as exc:
+            results[fid] = f"failed: {exc}"
+            continue
+        state = trial
+        applied.append(fid)
+        results[fid] = "applied"
+    warnings: list[str] = []
+    for e in follow_up:
+        ids = edit_ids(e)
+        hit = [i for i in ids if i in applied]
+        if not hit:
+            continue
+        trial = {k: list(v) for k, v in state.items()}
+        try:
+            apply_one(e, root, trial)
+        except EditError as exc:
+            warnings.append(f"follow-up edit not applied: {exc}")
+            continue
+        state = trial
+        if len(hit) < len(ids):
+            left = ", ".join(i for i in ids if i not in applied)
+            warnings.append(f"{e.get('file')}: this follow-up text was written for {', '.join(ids)}, but {left} "
+                            f"was not applied; check the entry")
+
+    failed = [i for i, r in results.items() if r != "applied"]
+    dry = "--dry-run" in flags
+    write = not dry and (not failed or "--skip-failed" in flags)
+    changed = 0
+    for path, (text, newline, existed) in sorted(state.items()):
+        before = read(path)[0] if existed else ""
+        if (text if text is not None else "") == before and (text is not None) == existed:
+            continue
+        changed += 1
+        shown = path.relative_to(root).as_posix()
+        if dry:
+            diff = difflib.unified_diff(before.splitlines(), (text or "").splitlines(), f"{shown} (current)",
+                                        f"{shown} ({'deleted' if text is None else 'after'})", lineterm="")
+            print("\n".join(diff))
+        if write:
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(text.replace("\n", newline).encode("utf-8"))
+
+    for fid in sorted(results, key=lambda x: (len(x), x)):
+        outcome = results[fid]
+        if outcome == "applied" and not write:
+            outcome = "would apply" if dry else "not applied (another finding failed; use --skip-failed)"
+        print(f"{fid}: {outcome}")
+    for w in warnings:
+        print(f"warning: {w}")
+    verb = "would change" if dry else ("changed" if write else "left unchanged")
+    print(f"\n{len(applied)} of {len(results)} finding(s) can be applied; {changed} file(s) {verb}.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -2,10 +2,13 @@
 """Scan a repository, folder or multi-repo workspace and report what the agent team should know.
 
 Usage:
-    python scan_project.py [ROOT] [--out FILE] [--max-depth N] [--max-files N]
+    python scan_project.py [ROOT] [--out FILE|auto] [--max-depth N] [--max-files N]
+    python scan_project.py [ROOT] --commands      # only print ready-to-copy commands for this machine
 
 Prints JSON to stdout, or writes it as UTF-8 to FILE with --out (use --out on Windows PowerShell,
-where ">" redirection changes the encoding). Standard library only; Windows, macOS and Linux.
+where ">" redirection changes the encoding). "--out auto" picks a file in the system temp directory
+and prints its path. Paths may be given in any shell style (C:/x, /c/x or with backslashes). The scan reads only;
+it never changes the project. Standard library only; Windows, macOS and Linux.
 """
 from __future__ import annotations
 
@@ -17,6 +20,11 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import manifest as manifest_mod  # noqa: E402
+from _paths import command_lines, norm_path, print_commands, temp_file  # noqa: E402
+from validate_agents import parse_frontmatter  # noqa: E402
 
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out", ".next", ".nuxt",
@@ -106,7 +114,8 @@ NODE_SIGNATURES = [
     ("@testing-library/", "test", "Testing Library"), ("karma", "test", "Karma"),
     ("eslint", "lint", "ESLint"), ("prettier", "lint", "Prettier"), ("@biomejs/biome", "lint", "Biome"),
     ("prisma", "migrations", "Prisma"), ("typeorm", "data", "TypeORM"), ("sequelize", "data", "Sequelize"),
-    ("knex", "migrations", "Knex"), ("graphql", "api", "GraphQL"),
+    ("knex", "migrations", "Knex"), ("drizzle-orm", "data", "Drizzle ORM"),
+    ("drizzle-kit", "migrations", "Drizzle Kit"), ("graphql", "api", "GraphQL"),
     ("openapi-typescript", "api", "OpenAPI client generation"), ("@openapitools/openapi-generator-cli", "api", "OpenAPI client generation"),
     ("orval", "api", "OpenAPI client generation"), ("@hey-api/openapi-ts", "api", "OpenAPI client generation"),
     ("@sentry/", "errors", "Sentry"), ("@bugsnag/", "errors", "Bugsnag"), ("rollbar", "errors", "Rollbar"),
@@ -119,7 +128,41 @@ CI_FILES = {
 
 API_SPEC_RE = re.compile(r"^(openapi|swagger)[\w.-]*\.(ya?ml|json)$|\.(graphql|gql|proto)$", re.I)
 MIGRATION_DIR_RE = re.compile(
-    r"(^|/)(db/migration|migrations|alembic/versions|prisma/migrations|database/migrations)$")
+    r"(^|/)(db/migration|db/migrate|db/changelog|migrations|alembic/versions|prisma/migrations|database/migrations)$")
+# Directories that only a tool config can point at (drizzle writes to ./drizzle by default).
+MIGRATION_CONFIGS = (
+    # (file name test, tool, regex for the directory inside the config, default directory, suffix)
+    (lambda fn: fn.startswith("drizzle.config."), "Drizzle Kit", r"""\bout\s*:\s*['"`]([^'"`]+)""", "drizzle", ""),
+    (lambda fn: fn.startswith("knexfile."), "Knex", r"""directory\s*:\s*['"`]([^'"`]+)""", "migrations", ""),
+    (lambda fn: fn == "alembic.ini", "Alembic", r"^script_location\s*=\s*(?:%\(here\)s/)?(\S+)", "alembic", "versions"),
+    (lambda fn: fn in ("flyway.conf", "flyway.toml"), "Flyway", r"filesystem:([^,\s\"'\]]+)", "sql", ""),
+    (lambda fn: fn == "schema.prisma", "Prisma", None, "migrations", ""),
+    (lambda fn: fn == "liquibase.properties", "Liquibase", r"^changeLogFile\s*[=:]\s*(\S+)/[^/\s]+$", "db/changelog", ""),
+)
+MIGRATION_DIR_TOOLS = (
+    ("prisma/migrations", "Prisma"), ("alembic/versions", "Alembic"), ("db/migration", "Flyway"),
+    ("db/migrate", "Rails"), ("db/changelog", "Liquibase"), ("database/migrations", "Laravel"),
+)
+MIGRATION_EXTS = {".sql", ".py", ".ts", ".js", ".mjs", ".cjs", ".rb", ".php", ".cs", ".xml", ".yaml", ".yml", ".kt", ".java", ".go"}
+MIGRATION_NOT = {"__init__.py", "env.py", "migration_lock.toml"}
+
+TEST_FILE_RE = re.compile(
+    r"(^|/)(tests?|__tests__|specs?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]+\.py$|_test\.(py|go)$"
+    r"|Tests?\.(java|kt|cs)$|_spec\.rb$", re.I)
+GUARD_RE = re.compile(r"\.claude(?:['\"`]\s*,\s*['\"`]|[/\\]{1,2})(agents|skills)|(CLAUDE\.md)")
+
+# Words that are frequent in one language and rare in the others; enough to tell prose languages apart.
+STOPWORDS = {
+    "en": "the and with this that are not from when you your must should before after each only which will does",
+    "nl": "het een van voor met niet aan ook bij naar wordt zijn deze dit geen alleen moet altijd nooit elke maar worden wel nog",
+    "de": "der das und ist nicht mit für auf dem eine auch wird werden nach nur immer keine wenn oder aber durch",
+    "fr": "les est pas pour avec dans une qui sur cette toujours jamais doit chaque mais être vous sont",
+    "es": "los las para con una por del este esta siempre nunca debe cada pero como más son",
+}
+STOPWORDS = {lang: set(words.split()) for lang, words in STOPWORDS.items()}
+REPORT_PATH_RE = re.compile(r"""(?<![\w/.-])((?:[\w.-]+/)+[^\s`'"()|]*?(?:<[^>\s]+>|YYYY|\{[^}\s]+\})[^\s`'"()|]*\.md)""")
+VERSION_LINE_RE = re.compile(r"^\s*(?:[-*>]\s*)?[*_`]*(versie|version|versión|fassung)[*_`]*\s*:\s*(.+?)\s*$", re.I)
+FINDING_ID_RE = re.compile(r"(?<![\w-])([A-Z]{1,2})1(?![\w-])")
 
 
 def read_text(path: Path, limit: int = 400_000) -> str:
@@ -396,6 +439,153 @@ def guess_commands(proj: Path, info: dict) -> dict:
     return cmds
 
 
+def prose(text: str) -> str:
+    """Text without frontmatter, code blocks and inline code, so commands don't count as language."""
+    text = re.sub(r"\A---\n.*?\n---\n", "", text.replace("\r\n", "\n"), flags=re.S)
+    text = re.sub(r"^```.*?^```\s*$", " ", text, flags=re.M | re.S)
+    return re.sub(r"`[^`\n]*`", " ", text)
+
+
+def detect_language(texts: list[str]) -> dict:
+    """Which language the project's own instructions are written in, with how sure the count is."""
+    hits: Counter = Counter()
+    for text in texts:
+        for word in re.findall(r"[a-zà-ÿ]+", prose(text).lower()):
+            for lang, words in STOPWORDS.items():
+                if word in words:
+                    hits[lang] += 1
+    total = sum(hits.values())
+    if total < 30:
+        return {"detected": None, "confidence": "none", "hits": dict(hits.most_common())}
+    lang, top = hits.most_common(1)[0]
+    sure = top >= 30 and top / total >= 0.6
+    return {"detected": lang, "confidence": "high" if sure else "low", "hits": dict(hits.most_common())}
+
+
+def find_conventions(proj: Path, claude_md: Path, own_files: list[Path]) -> dict:
+    """Leads on the conventions a hand-built team follows. Every entry names its source line, so the
+    reader can confirm it; none of this is a fact until someone has read that line."""
+    sources = ([claude_md] if claude_md.is_file() else []) + own_files
+    texts = {f: read_text(f, 200_000) for f in sources}
+    report_paths: dict[str, dict] = {}
+    version_lines: list[dict] = []
+    id_hints: dict[tuple, dict] = {}
+    schemes: Counter = Counter()
+    for f, text in texts.items():
+        rel = f.relative_to(proj).as_posix()
+        for no, line in enumerate(text.splitlines(), 1):
+            for m in REPORT_PATH_RE.finditer(line):
+                entry = report_paths.setdefault(m.group(1), {"pattern": m.group(1), "source": f"{rel}:{no}", "files": []})
+                if rel not in entry["files"]:
+                    entry["files"].append(rel)
+            m = VERSION_LINE_RE.match(line)
+            if m and f != claude_md and re.search(r"\d", m.group(2)):
+                value = m.group(2)[:80]
+                scheme = "semver" if re.search(r"\d+\.\d+\.\d+", value) else ("X.Y" if re.search(r"\d+\.\d+", value) else "other")
+                schemes[scheme] += 1
+                if len(version_lines) < 20:
+                    version_lines.append({"source": f"{rel}:{no}", "text": line.strip()[:120], "scheme": scheme})
+            if f != claude_md:
+                for m in FINDING_ID_RE.finditer(line):
+                    prefix = m.group(1)
+                    if prefix not in ("H", "V") and (prefix, rel) not in id_hints and len(id_hints) < 16:
+                        id_hints[(prefix, rel)] = {"id": prefix + "1", "source": f"{rel}:{no}", "text": line.strip()[:120]}
+    claude_dir = proj / ".claude"
+    changelogs = sorted(
+        p.relative_to(proj).as_posix() for p in (claude_dir.rglob("*") if claude_dir.is_dir() else [])
+        if p.is_file() and p.name.lower().startswith(("changelog", "changes", "history")))
+    markers = sum(1 for f in own_files if "generate-project-agents: agent=" in texts[f])
+    return {
+        "language": detect_language(list(texts.values())),
+        "report_paths": sorted(report_paths.values(), key=lambda e: -len(e["files"]))[:8],
+        "finding_id_hints": list(id_hints.values()),
+        "versioning": {
+            "scheme": schemes.most_common(1)[0][0] if schemes else None,
+            "version_lines": version_lines,
+            "changelogs": changelogs,
+            "generator_markers": markers,
+        },
+        "sources": [f.relative_to(proj).as_posix() for f in sources][:40],
+    }
+
+
+def count_migrations(d: Path) -> int:
+    """Migration files directly in d, plus sub-directories that hold a migration.sql (Prisma)."""
+    n = 0
+    for p in safe_iterdir(d):
+        if p.is_file():
+            n += p.suffix.lower() in MIGRATION_EXTS and p.name not in MIGRATION_NOT
+        elif (p / "migration.sql").is_file():
+            n += 1
+    return n
+
+
+def find_migrations(proj: Path, by_name: list[str], configs: list[Path], node_deps: set[str]) -> list[dict]:
+    """Migration directories: the ones with a conventional name, and the ones a tool config points at."""
+    found: dict[str, dict] = {}
+
+    def add(tool, directory: Path, config=None):
+        try:
+            rel = Path(os.path.normpath(directory)).relative_to(Path(os.path.normpath(proj))).as_posix()
+        except ValueError:
+            return
+        if directory.is_dir() and rel not in found:
+            found[rel] = {"tool": tool, "dir": rel, "files": count_migrations(directory),
+                          "config": config.relative_to(proj).as_posix() if config else None}
+
+    for cfg in configs:
+        for matches, tool, pattern, default, suffix in MIGRATION_CONFIGS:
+            if not matches(cfg.name):
+                continue
+            m = re.search(pattern, read_text(cfg, 60_000), flags=re.M) if pattern else None
+            target = cfg.parent / (m.group(1) if m else default)
+            add(tool, target / suffix if suffix else target, cfg)
+    for rel in by_name:
+        tool = next((t for tail, t in MIGRATION_DIR_TOOLS if rel.lower().endswith(tail)), None)
+        add(tool, proj / rel)
+    if "drizzle-kit" in node_deps:
+        add("Drizzle Kit", proj / "drizzle")
+    return sorted(found.values(), key=lambda e: e["dir"])
+
+
+def claude_details(proj: Path, agents_dir: Path, skills_dir: Path) -> tuple[list[dict], list[dict], list[Path]]:
+    """What each existing agent and skill says about itself, so an existing team can be judged at a glance."""
+    tracked = manifest_mod.load(proj)["files"] if (proj / manifest_mod.MANIFEST).exists() else {}
+    agents, skills, files = [], [], []
+    for p in (sorted(agents_dir.rglob("*.md")) if agents_dir.is_dir() else []):
+        text = read_text(p, 200_000)
+        fm = parse_frontmatter(text)[0] or {}
+        files.append(p)
+        agents.append({
+            "name": str(fm.get("name") or p.stem), "file": p.relative_to(proj).as_posix(),
+            "description": str(fm.get("description") or "")[:300], "model": fm.get("model") or None,
+            "tools": fm.get("tools") or None, "lines": text.count("\n") + 1,
+            "generated": "generate-project-agents: agent=" in text,
+        })
+    for p in (sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []):
+        fm = parse_frontmatter(read_text(p, 200_000))[0] or {}
+        rel = p.relative_to(proj).as_posix()
+        files.append(p)
+        skills.append({
+            "name": str(fm.get("name") or p.parent.name), "file": rel,
+            "description": str(fm.get("description") or "")[:300], "generated": rel in tracked,
+        })
+    return agents, skills, files
+
+
+def undocumented_scripts(scripts: dict, claude_text: str) -> list[str]:
+    """package.json scripts that CLAUDE.md never names as a command."""
+    out = []
+    for name in scripts:
+        hook = (name.startswith("pre") and name[3:] in scripts) or (name.startswith("post") and name[4:] in scripts)
+        if hook or name in ("prepare", "preinstall", "postinstall"):
+            continue
+        n = re.escape(name)
+        if not re.search(rf"(?:\b(?:run|npm|pnpm|yarn|bun)\s+{n}|`{n}`)(?![\w:-])", claude_text):
+            out.append(name)
+    return out
+
+
 def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, modules: list[Path] = ()) -> dict:
     info: dict = {
         "name": project_name(proj),
@@ -406,9 +596,12 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         "is_git_repo": (proj / ".git").exists(),
         "modules": sorted(display_path(m, proj) for m in modules),
         "manifests": [], "languages": {}, "signals": {}, "package_manager": None,
-        "ci": [], "containers": [], "api_specs": [], "migration_dirs": [], "docs": [],
+        "ci": [], "containers": [], "api_specs": [], "migration_dirs": [], "migrations": [], "docs": [],
         "claude": {}, "file_count": 0, "truncated": False,
     }
+    migration_configs: list[Path] = []
+    guard_tests: list[dict] = []
+    tests_read = 0
 
     langs: Counter = Counter()
     eco_texts: dict[str, list[str]] = {}
@@ -455,6 +648,17 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
                     eco_texts[eco].append(read_text(p).lower())
             if API_SPEC_RE.search(fn):
                 info["api_specs"].append(rel_file(rel, fn))
+            if any(matches(fn) for matches, *_ in MIGRATION_CONFIGS):
+                migration_configs.append(p)
+            rel_path = rel_file(rel, fn)
+            if tests_read < 2000 and not rel_path.startswith(".claude/") and TEST_FILE_RE.search(rel_path):
+                tests_read += 1
+                for no, line in enumerate(read_text(p, 200_000).splitlines(), 1):
+                    m = GUARD_RE.search(line)
+                    if m:
+                        guard_tests.append({"file": rel_path, "line": no, "guards": m.group(1) or m.group(2),
+                                            "text": line.strip()[:140]})
+                        break
             if fn in ("Dockerfile", "Containerfile") or fn.startswith(("docker-compose", "compose.")):
                 info["containers"].append(rel_file(rel, fn))
             if fn == "Chart.yaml":
@@ -507,6 +711,7 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
     agents_dir = proj / ".claude" / "agents"
     skills_dir = proj / ".claude" / "skills"
     claude_md = proj / "CLAUDE.md"
+    agent_details, skill_details, own_files = claude_details(proj, agents_dir, skills_dir)
     info["claude"] = {
         "CLAUDE.md": claude_md.exists(),
         "AGENTS.md": (proj / "AGENTS.md").exists(),
@@ -514,7 +719,17 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         "skills": sorted(p.parent.name for p in skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else [],
         "has_managed_block": claude_md.exists() and "BEGIN generate-project-agents" in read_text(claude_md),
         "manifest": (proj / ".claude" / "generate-project-agents.json").exists(),
+        # none | unmanaged | adopted | generated | mixed; "unmanaged" is a hand-built team: ask before proposing
+        "team_state": manifest_mod.team_state(proj),
+        "agent_details": agent_details,
+        "skill_details": skill_details,
+        # tests that read the agent files, skills or CLAUDE.md: a change to those files can break them
+        "guard_tests": guard_tests[:15],
+        "guard_scripts": [],   # package.json scripts that run such a test or read those files
+        "conventions": find_conventions(proj, claude_md, own_files),
     }
+    info["migrations"] = find_migrations(proj, info["migration_dirs"], migration_configs, node_deps)
+    info["migration_dirs"] = [m["dir"] for m in info["migrations"]]
     info["commands_guess"] = guess_commands(proj, info)
     info["ci_commands"] = ci_commands(proj)
     pkg = proj / "package.json"
@@ -522,6 +737,13 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         try:
             scripts = json.loads(read_text(pkg)).get("scripts") or {}
             info["package_scripts"] = {k: str(v)[:120] for k, v in list(scripts.items())[:30]}
+            if claude_md.exists():
+                info["package_scripts_not_in_claude_md"] = undocumented_scripts(
+                    info["package_scripts"], read_text(claude_md))
+            guard_files = [g["file"] for g in guard_tests]
+            info["claude"]["guard_scripts"] = [
+                k for k, v in scripts.items()
+                if ".claude" in str(v) or "CLAUDE.md" in str(v) or any(f in str(v) for f in guard_files)][:10]
         except (ValueError, AttributeError):
             pass
     readmes = [p.name for p in safe_iterdir(proj) if p.is_file() and p.name.lower().startswith("readme")]
@@ -533,7 +755,7 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
                 hints.append(f"{fn}: {line.strip()[:160]}")
     info["issue_tracker_hints"] = hints
 
-    for key in ("manifests", "api_specs", "containers", "migration_dirs", "docs", "modules"):
+    for key in ("manifests", "api_specs", "containers", "migration_dirs", "migrations", "docs", "modules"):
         info[key] = info[key][:25]
     return info
 
@@ -541,15 +763,20 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", nargs="?", default=".")
-    ap.add_argument("--out", help="write the JSON to this file (UTF-8) instead of stdout")
+    ap.add_argument("--out", help="write the JSON to this file (UTF-8) instead of stdout; 'auto' picks a "
+                                  "file in the system temp directory")
+    ap.add_argument("--commands", action="store_true", help="only print ready-to-copy commands for this machine")
     ap.add_argument("--max-depth", type=int, default=3, help="how deep to look for sub-projects (default 3)")
     ap.add_argument("--max-files", type=int, default=50_000, help="file cap per project (default 50000)")
     args = ap.parse_args()
 
-    root = Path(args.root).resolve()
+    root = norm_path(args.root).resolve()
     if not root.is_dir():
         print(json.dumps({"error": f"not a directory: {root}"}))
         return 1
+    if args.commands:
+        print_commands(root)
+        return 0
 
     ws_names, ws_listed = workspace_files(root)
     ws_folders = [f for f in ws_listed if f.is_dir() and f != root]
@@ -609,13 +836,20 @@ def main() -> int:
             "root_agents_version_controlled": root_is_git,
         }
     out["projects"] = results
+    out["commands"] = command_lines(root)
 
-    text = json.dumps(out, indent=2) + "\n"
+    text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
-        print(f"Scan written to {args.out} ({mode}, {len(results)} project entries)")
+        target = temp_file(f"scan-{results[0]['slug'] or 'project'}.json") if args.out == "auto" else norm_path(args.out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        first = results[0]["claude"]
+        print(f"Scan written to {target.resolve().as_posix()} ({mode}, {len(results)} project entries)")
+        print(f"Team state: {first['team_state']} ({len(first['agents'])} agents, {len(first['skills'])} skills); "
+              f"language: {first['conventions']['language']['detected'] or 'not detected'}")
+        print_commands(root)
     else:
-        sys.stdout.write(text)
+        sys.stdout.buffer.write(text.encode("utf-8"))
     return 0
 
 

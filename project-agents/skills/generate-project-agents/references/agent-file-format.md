@@ -73,7 +73,7 @@ model: opus
 effort: high
 color: purple
 ---
-<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.3.0 -->
+<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.5.0 -->
 
 You are the planner for this workspace. You turn a request into an implementation plan that other agents and the main
 session carry out. You do not write or change code; the only file you create is your report.

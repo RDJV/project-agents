@@ -134,9 +134,12 @@ Claude Code already has `Explore` (fast, read-only codebase search) and `general
 
 ## Sizing the team
 
-This is the only place the limits are stated.
+This is the only place the sizes are stated. They are a guideline for what this skill proposes, not a limit a team is measured against.
 
 - Single repo or monorepo: 3 to 5. The four core roles, plus at most one specialist.
 - Workspace: up to 7. The four core roles, implementers for the stacks that differ, and at most one more specialist.
-- Over the limit: merge. Fold the weakest specialist into the agent that does that work (for example migration rules into the repo implementer) and say so in the proposal.
+- **Exception: domain specialists.** An agent that owns a distinct part of the domain (a pricing engine, a regulated calculation, an integration with its own rules) and keeps its own report series doesn't count toward the size. Its description can't be confused with a core role's, so it doesn't cost the delegation accuracy the guideline protects. A team of four core roles plus two such specialists is fine.
+- Over the guideline without that exception: merge. Fold the weakest specialist into the agent that does that work (for example migration rules into the repo implementer) and say so in the proposal.
 - If two candidate agents would have nearly the same description, merge them. Overlapping descriptions make delegation unpredictable.
+
+**In an audit, size alone is never a finding.** Don't report that an existing team has "too many" agents. What can be a finding is overlap: two agents whose descriptions claim the same situations (checklist item g in `existing-team.md`), with both lines as evidence.

@@ -2,6 +2,10 @@
 
 The parts of every generated agent that are fixed. The workflow skill reads the agents' reports line by line (`Status:`, `Verdict:`, `Security-sensitive:` …), so these lines have to come back the same way on every run. Copy the blocks literally and fill only the `<...>` parts. `validate_agents.py` fails an agent that misses any of them.
 
+**Scope.** This contract applies to agents this skill generates (they carry the version marker). A hand-built agent follows its project's own conventions; the contract is not applied to it, and its differences from the contract are not findings (see `existing-team.md`).
+
+**Language.** The fixed blocks, the four section headings, the labels of the return lines and their values stay in English in every project, because the validator and the workflow read them. Everything else in a generated agent (the role statement, the Context, the middle steps of "How to work", the description) and the prose of every report is written in the project's language (`manifest.py setting . language=<code>`); report headings are translated with the table in `existing-team.md`.
+
 ## Contents
 
 - Version marker and versioning rules
@@ -35,6 +39,8 @@ python "${CLAUDE_SKILL_DIR}/scripts/manifest.py" bump . .claude/agents/<name>.md
 | `major` | The contract changed: role, tools, model, permission mode, or the return or report format |
 
 The bump also updates the version in the agent's report path. `manifest.py record` refuses a generated agent whose content changed while its version did not, so a change can't slip through unversioned.
+
+**A project with its own version scheme.** When the project already versions its agents its own way (for example a `Version: <name> X.Y` line plus a changelog under `.claude/`), store `manifest.py setting . versioning=project changelog=<path>`. From then on the project's version line and changelog are the record of a change: `record` no longer refuses an unbumped agent, and `bump` is optional (it still moves the marker when you run it, and reminds you of the project's own scheme).
 
 ## Required sections
 
@@ -121,6 +127,10 @@ keeps the main session's context small; the file keeps the reasoning and evidenc
 
 - `<report dir>`: `docs/agents` unless the user chose another place (recorded with `manifest.py setting`). In a
   workspace it is relative to the directory the session starts in.
+- A project with its own report convention replaces the whole location: store it as `report_pattern`, for example
+  `manifest.py setting . "report_pattern=docs/<agent>/<date>-<subject>.md"`. Generated agents then carry that
+  pattern (with `<agent>` and `<version>` filled in) in their report-file step, and the validator checks it in
+  place of the default.
 - `<subject>`: the ticket or issue key when there is one (`PROJ-123`, `issue-42`); otherwise a topic of two to five
   lowercase words with hyphens (`order-export-timeout`). The workflow passes it as `Subject:` in the delegation; an
   agent called without one derives it from the task.
