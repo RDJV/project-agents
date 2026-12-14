@@ -67,3 +67,7 @@ Python 3.8 or newer on the PATH (`python` on Windows, `python3` elsewhere). The 
 ## Status
 
 The scripts and validators are tested. The plugin as a whole has not yet been run end to end in Claude Code.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

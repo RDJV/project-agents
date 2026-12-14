@@ -3,5 +3,6 @@
   "version": "1.4.0",
   "description": "Generates a tailored team of Claude Code subagents for a repository or workspace, wires them into CLAUDE.md and adds a plan-then-implement workflow skill. Ships the generate-project-agents skill and its helper agent.",
   "author": { "name": "Roland" },
+  "license": "MIT",
   "keywords": ["subagents", "agents", "claude-md", "workflow"]
 }
