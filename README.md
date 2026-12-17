@@ -74,6 +74,37 @@ To enable it for everyone who works in a project, add this to that project's `.c
 }
 ```
 
+## Commands
+
+Everything works by asking in plain words; the slash commands do the same and are there when you want to be explicit.
+Nothing is written to your project before you approved a proposal.
+
+**Skills of the plugin**
+
+| Command | Or ask | What it does |
+|---|---|---|
+| `/project-agents:generate-project-agents` | "Set up an agent team for this project" | Scans the project, proposes a team, and after your approval writes the agents, the block in `CLAUDE.md` and the `<project>-workflow` skill |
+| `/project-agents:generate-project-agents` (again) | "Refresh the agent team" | Follows changes in your codebase: new roles, stale commands, agents that are no longer needed. Shows only the differences |
+| `/project-agents:generate-project-agents` on a hand-built team | "Audit the agent team of this project" | Asks first: audit only, adopt, add missing roles, or replace. Audit only writes one report and nothing else |
+| `/project-agents:improve-agents` | "Improve the agents of this project" | After a plugin update: brings your team to the new version and checks what it costs in tokens. Shows findings `I1`, `I2` … with a diff |
+| `/project-agents:feedback` | "Send feedback about the project-agents plugin" | Drafts an anonymous improvement or idea for the maintainer. Posts nothing until you approved the exact text |
+
+**Follow-ups inside a run**
+
+| Ask | What it does |
+|---|---|
+| "Apply A1, A3 and A4" | Applies the audit findings you name; the others stay as they are |
+| "Apply I2 and I5", "apply all", "none" | Applies the `improve-agents` findings you name and raises the version of each changed agent |
+| "Use sonnet for the code-reviewer", "drop the docs-writer" | Changes the proposal. The choice is stored, so later runs keep it and don't ask again |
+| "Let the code-reviewer always write a report" | Sets that agent's report level (`always`, `on-findings` or `never`) |
+
+**In a project that has a team**
+
+| Command | Or ask | What it does |
+|---|---|---|
+| `/<project>-workflow` | "Plan ABC-123", "implement this feature", "fix this bug" | The generated workflow: sizes the task, plans with the planner, asks your approval, implements, and verifies with the reviewers that apply |
+| `/agents` | | Claude Code's own list of the agents in this project, with their model and tools |
+
 ## Update to the latest version
 
 Inside a Claude Code session:
@@ -223,6 +254,22 @@ Python 3.8 or newer on the PATH (`python` on Windows, `python3` elsewhere). The 
 
 The scripts accept paths in any shell style (`C:\dir`, `C:/dir`, Git Bash `/c/dir`). `scan_project.py . --commands`
 prints the commands for your machine, ready to copy into PowerShell or Git Bash.
+
+## Scripts
+
+Claude runs these for you; you can also run them yourself to look at a team. All of them only read, except where
+noted. From a clone of this repository (use `python3` on macOS and Linux):
+
+| Command | What it does |
+|---|---|
+| `python project-agents/skills/generate-project-agents/scripts/scan_project.py . --out auto` | Scans the project: stack, commands, existing agents and what they cost. Writes the result to a temp file and prints its path |
+| `python …/scripts/scan_project.py . --commands` | Prints the commands below with full paths for your machine, ready for PowerShell or Git Bash |
+| `python …/scripts/manifest.py check .` | What the plugin generated here, what you edited or deleted since, your stored choices, and the plugin version the team matches |
+| `python …/scripts/manifest.py changed .` | Which generated files differ from what the plugin wrote, and whether the team is up to date with the plugin |
+| `python …/scripts/manifest.py setting . feedback=never` | Stores a project setting, here: don't offer to send feedback. **Writes** the manifest. Without `KEY=VALUE` it only shows the settings |
+| `python …/scripts/validate_agents.py .claude/agents --claude-md CLAUDE.md` | Checks the agent files and the table in `CLAUDE.md`: errors, and warnings about cost |
+| `python …/scripts/claude_md_block.py show CLAUDE.md` | Prints the block the plugin manages in `CLAUDE.md` |
+| `python …/scripts/apply_edits.py . <report>.edits.json --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |
 
 ## Releasing a change
 
