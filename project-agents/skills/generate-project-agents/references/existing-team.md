@@ -105,6 +105,8 @@ Headings and labels of a report are translated. Use this table, and translate th
 |---|---|---|---|---|
 | Summary | Samenvatting | Zusammenfassung | Résumé | Resumen |
 | Details | Details | Details | Détails | Detalles |
+| Findings | Bevindingen | Befunde | Constats | Hallazgos |
+| Suggested fix | Voorgestelde oplossing | Lösungsvorschlag | Correction proposée | Solución propuesta |
 | Evidence | Bewijs | Belege | Preuves | Evidencia |
 | Not done or not checked | Niet gedaan of niet gecontroleerd | Nicht erledigt oder nicht geprüft | Non fait ou non vérifié | No hecho o no comprobado |
 | Open points | Open punten | Offene Punkte | Points ouverts | Puntos abiertos |

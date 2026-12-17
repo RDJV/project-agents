@@ -6,9 +6,13 @@ This file decides *which* agents and with *which settings*. What every agent mus
 
 Model values accepted by Claude Code: `haiku`, `sonnet`, `opus`, `fable`, `inherit`, or a full model ID. Effort values: `low`, `medium`, `high`, `xhigh`, `max` (available levels depend on the model).
 
+**Every generated agent states `model` and `effort`.** An agent without them inherits the session's model and effort, which is often the most expensive setting the user has. Never write `inherit` and never leave either out. Move a role one tier up only on evidence (the user reports missed findings or rework) and record it as an override.
+
+**What each run costs is set here too.** `maxTurns` stops a stuck run: 15 for reviewers and checkers, 30 for the planner and the error-investigator. The report level says when the agent writes its report file (see `agent-contracts.md`): `always`, `on-findings` (the default) or `never`.
+
 ## Report-only roles
 
-Planner, reviewer, security checker and error investigator must not change the project; the only file they create is their report (see `agent-contracts.md`). How that is held:
+Planner, reviewers, security checker and error investigator must not change the project; the only file they create is their report (see `agent-contracts.md`). How that is held:
 
 1. **No `Edit` or `NotebookEdit`.** They can't modify existing files; Claude Code enforces the tool list.
 2. **`Write` is granted for the report file only.** The tool list can't limit `Write` to one folder, so this limit lives in the fixed Boundaries block and is not technically enforced (a hook could enforce it; this skill doesn't generate one). Don't set `permissionMode: plan` on these roles: plan mode keeps the agent from writing files, so the report would not be written.
@@ -20,7 +24,7 @@ If the user wants report-only roles to be strictly unable to write (accepting th
 
 - Report-only roles: what they may write and how that is held
 - Core roles: planner, code-reviewer, test-writer, security-dependency-checker
-- Conditional specialists: the two-signal rule, defaults table, implementer, migration-specialist, api-contract-keeper, docs-writer, error-investigator
+- Conditional specialists: the two-signal rule, defaults table, implementer, migration-specialist, api-contract-keeper, docs-writer, error-investigator, performance-reviewer
 - Built-in agents to rely on instead of generating
 - Sizing the team
 
@@ -35,6 +39,8 @@ If the user wants report-only roles to be strictly unable to write (accepting th
 | model | `opus` (offer `fable` if the user wants the strongest available) |
 | effort | `high` |
 | tools | `Read, Grep, Glob, Bash, Write` |
+| maxTurns | `30` |
+| report | `always` |
 | color | `purple` |
 
 Turns a ticket, feature request or bug report into an implementation plan: affected repos/modules and files, approach, risks, test strategy, open questions, and a step list where each step names the agent or the main session that should do it. It does not edit code; `Write` is for its report file. Bash is there for read-only inspection (`git log`, `git diff`, listing build files).
@@ -48,9 +54,11 @@ Include in its prompt: the repo map (workspace mode), architecture conventions f
 | model | `haiku` |
 | effort | `medium` |
 | tools | `Read, Grep, Glob, Bash, Write` |
+| maxTurns | `15` |
+| report | `on-findings` |
 | color | `blue` |
 
-Include when: almost always. Reviews the current diff against the plan and the project's conventions, and reports only problems that affect correctness, security, maintainability or the conventions in CLAUDE.md. It is fast and cheap, so the workflow can afford to run it on every change. Bash only for `git diff`, `git status`, `git log` (with `-C <repo>` in a workspace).
+Include when: almost always. Reviews the current diff against the plan and the project's conventions, and reports only problems that affect correctness, security, maintainability or the conventions in CLAUDE.md. It runs after a completed implementation step with a non-trivial diff, not for typos, comments, formatting or docs-only changes: a fast model is cheap per run, but a run on every edit is not. Bash only for `git diff`, `git status`, `git log` (with `-C <repo>` in a workspace).
 
 A fast model reviews narrowly well and broadly poorly, so keep its prompt to a short, concrete checklist drawn from this project's conventions. If the user finds its reviews too shallow, the fix is `model: sonnet` (record it as an override), not a longer prompt.
 
@@ -63,6 +71,7 @@ Escalation: if the change touches security-sensitive code (auth, crypto, permiss
 | model | `sonnet` |
 | effort | `medium` |
 | tools | `Read, Grep, Glob, Edit, Write, Bash` |
+| report | `on-findings` |
 | color | `green` |
 
 Include when: the scan found a test framework (JUnit, TestNG, Jest, Vitest, pytest, PHPUnit, Go test, Playwright, Cypress, …). Skip it in repos with no tests at all unless the user wants to start adding them; then say in the proposal that it will set up the first tests.
@@ -76,7 +85,11 @@ Include in its prompt: the framework and assertion/mocking libraries in use, whe
 | model | `sonnet` |
 | effort | `medium` |
 | tools | `Read, Grep, Glob, Bash, Write` |
+| maxTurns | `15` |
+| report | `on-findings` |
 | color | `red` |
+
+Runs when a dependency manifest or lockfile changes, when security-sensitive code is touched (auth, crypto, permissions, input parsing, secrets), or when the reviewer escalates. Not on every change.
 
 Include when: the project has dependency manifests (nearly always). Checks dependency changes (new, upgraded, removed packages), deprecated APIs, known-vulnerable versions where the ecosystem has an audit tool (`npm audit`, `mvn dependency:tree` plus OWASP plugin if configured, `pip-audit`, `composer audit`, `govulncheck`), secrets in the diff, and risky patterns in security-sensitive code. Reports findings by severity; changes nothing but its own report file.
 
@@ -90,13 +103,16 @@ Include in its prompt: which package managers and lockfiles exist and which audi
 
 Naming: by role (`migration-specialist`); in workspace mode prefix the repo when the role belongs to one repo (`shop-api-migration-specialist`).
 
-| Specialist | model | effort | tools | permissionMode | color |
-|---|---|---|---|---|---|
-| `<repo>-implementer` | `sonnet` | `medium` | omit (inherits all) | none | `orange` |
-| `migration-specialist` | `sonnet` | `high` | `Read, Grep, Glob, Edit, Write, Bash` | none | `yellow` |
-| `api-contract-keeper` | `sonnet` | `medium` | `Read, Grep, Glob, Edit, Write, Bash` | none | `cyan` |
-| `docs-writer` | `haiku` | `low` | `Read, Grep, Glob, Edit, Write` | none | `pink` |
-| `error-investigator` | `sonnet` | `high` | omit, with `disallowedTools: Edit, NotebookEdit` | none | `red` |
+| Specialist | model | effort | tools | maxTurns | report | color |
+|---|---|---|---|---|---|---|
+| `<repo>-implementer` | `sonnet` | `medium` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `orange` |
+| `migration-specialist` | `sonnet` | `high` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `yellow` |
+| `api-contract-keeper` | `sonnet` | `medium` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `cyan` |
+| `docs-writer` | `haiku` | `low` | `Read, Grep, Glob, Edit, Write` | none | `on-findings` | `pink` |
+| `error-investigator` | `sonnet` | `high` | omit, with `disallowedTools: Edit, NotebookEdit` | `30` | `always` | `red` |
+| `performance-reviewer` | `sonnet` | `medium` | `Read, Grep, Glob, Bash, Write` | `15` | `on-findings` | `green` |
+
+`tools` is listed for every role and omitted only for an agent that needs connected (MCP) tools, such as the error-investigator with an error tracker. An implementer that must reach an issue tracker is the same case: omit `tools`, add `disallowedTools` for what it must not use, and say why in the proposal. No role sets `permissionMode`, and no role preloads a skill with `skills:` unless every run of the agent needs it.
 
 ### `<repo>-implementer`
 
@@ -126,11 +142,19 @@ Tooling: an error-tracking SDK (Sentry, Bugsnag, Rollbar, …). Second signal: i
 
 Takes an error or stack trace, finds the root cause in the code, and proposes a fix with a regression test. It inherits tools so it can use a connected error tracker, and `disallowedTools` keeps it from editing; the fix itself goes through the normal workflow.
 
+### performance-reviewer
+
+Tooling: a benchmark, load-test or profiling tool (`signals.performance`: JMH, k6, pytest-benchmark, Lighthouse CI, …). Second signal: a performance budget or benchmark job in CI, documented latency or throughput targets, or the user asks for it.
+
+Reviews a diff for work on hot paths: queries in loops, missing indexes, unbounded reads, needless allocation or re-rendering. Report-only. It runs after the code-reviewer, and only when the diff touches the paths its prompt names as hot or the plan marks a step as performance-relevant.
+
+Include in its prompt: which paths are hot in this project and why, the benchmark or profile commands the project really has, and the budgets it must hold when they are written down.
+
 ---
 
 ## Built-in agents to rely on instead of generating
 
-Claude Code already has `Explore` (fast, read-only codebase search) and `general-purpose`. Don't generate a "codebase-explorer"; tell the orchestrator to use `Explore` for wide searches before planning, which keeps the expensive planner's context small.
+Claude Code already has `Explore` (a search agent without Edit or Write) and `general-purpose`. Don't generate a "codebase-explorer"; tell the orchestrator to use `Explore` for wide searches before planning, which keeps the expensive planner's context small.
 
 ## Sizing the team
 

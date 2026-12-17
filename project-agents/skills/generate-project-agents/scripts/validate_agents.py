@@ -10,6 +10,10 @@ Usage:
     --manifest   also check the agents against recorded user decisions (default: found automatically at
                  .claude/generate-project-agents.json next to the agents directory)
 
+Warnings about what a team costs on every run: no model or effort (the agent inherits the session's), a
+description over 300 characters, a skills preload, a read-only agent without maxTurns, and with
+--claude-md a CLAUDE.md over 200 lines.
+
 A project with its own report convention stores it as the manifest setting report_pattern; generated
 agents are then checked against that pattern in place of the default report path. Hand-built agents
 (no version marker) get the frontmatter checks only: the generator contract does not apply to them.
@@ -24,7 +28,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _paths import norm_path  # noqa: E402
+from _paths import norm_path, utf8_stdio  # noqa: E402
 
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
@@ -45,6 +49,22 @@ HELPER = "agent-team-builder"   # the skill's own helper: not part of the projec
 MARKER_RE = re.compile(r"<!--\s*generate-project-agents:\s*agent=(\S+)\s+version=(\d+\.\d+\.\d+)\s+skill=(\S+)\s*-->")
 REQUIRED_SECTIONS = ["Context", "How to work", "Output", "Boundaries"]
 READ_ONLY_HINT = ("planner", "review", "security", "investigator")
+LEVEL_RE = re.compile(r"report\s+level:\s*(always|on-findings|never)", re.I)   # the step may be re-wrapped
+DESCRIPTION_MAX = 300    # descriptions load into the main context of every session
+CLAUDE_MD_MAX = 200      # lines; CLAUDE.md loads into the main session and into every agent
+
+
+def report_level(how: str) -> str:
+    """The level stated in the fixed report step; an agent without one (written before 1.6) reports always."""
+    m = LEVEL_RE.search(how)
+    return m.group(1).lower() if m else "always"
+
+
+def can_edit(tools: list[str], fm: dict) -> bool:
+    """True when the agent can change existing files: it lists an edit tool, or inherits all tools undenied."""
+    base = {t.split("(", 1)[0].strip() for t in tools}
+    denied = {t.split("(", 1)[0].strip() for t in as_list(fm.get("disallowedTools"))}
+    return (not tools and not (EDIT_TOOLS & denied)) or bool(base & EDIT_TOOLS)
 
 
 def role_lines(name: str, writes: bool) -> list[str]:
@@ -53,6 +73,8 @@ def role_lines(name: str, writes: bool) -> list[str]:
         return lines + ["Task:", "Scope:", "Files changed:", "Checks run:"]
     if "planner" in name:
         lines += ["Size:", "Steps:"]
+    elif "performance" in name:
+        lines += ["Verdict:", "Blocking:", "Measured:"]
     elif "review" in name:
         lines += ["Verdict:", "Security-sensitive:", "Blocking:"]
     elif "security" in name:
@@ -93,7 +115,8 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
                       + (f" (found '{found.group(0)}')" if found else ""))
     base_tools = {t.split("(", 1)[0].strip() for t in tools}
     denied = {t.split("(", 1)[0].strip() for t in as_list(fm.get("disallowedTools"))}
-    writes = (not tools and not (EDIT_TOOLS & denied)) or bool(base_tools & EDIT_TOOLS)
+    writes = can_edit(tools, fm)
+    level = report_level(how)
     can_write_report = (not tools and "Write" not in denied) or "Write" in base_tools
     for label in role_lines(name, writes):
         if not re.search(rf"^\s*{re.escape(label)}", output, flags=re.M):
@@ -107,7 +130,12 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
     if writes and "Before you report, run" not in how:
         errors.append("a code-changing agent needs the self-check in 'How to work' ('Before you report, run ...')")
     report_step = re.search(r"Write your detailed report to `([^`]+)`", how)
-    if not report_step:
+    if level == "never":
+        if report_step:
+            errors.append("report level never, but 'How to work' still has a report-file step")
+        if "Write" in base_tools and not writes:
+            warnings.append("report level never: this report-only agent doesn't need the Write tool")
+    elif not report_step:
         errors.append("'How to work' must end with the report-file step ('Write your detailed report to `...`')")
     else:
         path = report_step.group(1)
@@ -120,11 +148,11 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
             errors.append(f"report path must end with '/{name}/v{version}-<subject>-<date>.md' (found '{path}')")
         if "<report dir>" in path:
             errors.append("report path still contains the '<report dir>' placeholder")
-    if "### Report file" not in body:
+    if level != "never" and "### Report file" not in body:
         errors.append("missing the '### Report file' subsection (naming rules and report template)")
-    if not can_write_report:
+    if level != "never" and not can_write_report:
         warnings.append("this agent has no Write tool, so it can't save its report; the workflow must save it")
-    if "Never overwrite or edit an earlier report" not in bounds:
+    if level != "never" and "Never overwrite or edit an earlier report" not in bounds:
         errors.append("Boundaries is missing the no-overwrite rule for reports")
     for needle, what in (("Never commit, push", "the no-commit rule"),
                          ("Scope: larger than planned", "the scope rule"),
@@ -133,8 +161,9 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
         if needle not in bounds:
             errors.append(f"Boundaries is missing {what} (copy the fixed block from agent-contracts.md)")
     if not writes and name != HELPER:
-        if "The only file you create is your report" not in bounds:
-            errors.append("a report-only agent needs the 'The only file you create is your report' rule in Boundaries")
+        rule = "You create and change no files" if level == "never" else "The only file you create is your report"
+        if rule not in bounds:
+            errors.append(f"a report-only agent needs the '{rule}' rule in Boundaries")
         if "Bash" in base_tools and "read-only commands only" not in bounds:
             errors.append("a report-only agent with Bash must list its allowed commands in Boundaries")
     if writes and any(h in name for h in READ_ONLY_HINT):
@@ -259,8 +288,9 @@ def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
     else:
         if len(desc) < 60:
             warnings.append("description is very short; say concretely when to delegate")
-        if len(desc) > 500:
-            warnings.append(f"description is long ({len(desc)} chars); aim for about 400")
+        if len(desc) > DESCRIPTION_MAX:
+            warnings.append(f"description is {len(desc)} characters; it loads into every session, so keep it to "
+                            f"about {DESCRIPTION_MAX} and move detail into the prompt")
         if not TRIGGER_RE.search(desc):
             warnings.append("description doesn't say when to use the agent (e.g. 'Use proactively when ...')")
 
@@ -270,6 +300,13 @@ def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
     effort = fm.get("effort")
     if effort and effort not in EFFORTS:
         errors.append(f"unknown effort '{effort}' (expected one of {sorted(EFFORTS)})")
+    if not model:
+        warnings.append("no 'model': the agent inherits the session's model, often the most expensive one; set it")
+    if not effort:
+        warnings.append("no 'effort': the agent inherits the session's effort; set it")
+    if fm.get("skills"):
+        warnings.append("'skills' injects the full skill text on every run of this agent; keep it only when "
+                        "every run needs it")
     mode = fm.get("permissionMode")
     if mode and mode not in PERMISSION_MODES:
         errors.append(f"unknown permissionMode '{mode}'")
@@ -292,6 +329,12 @@ def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
     if mode == "plan" and WRITE_TOOLS & {t.split("(", 1)[0].strip() for t in tools}:
         warnings.append("permissionMode 'plan' keeps the agent from writing files, including its report")
 
+    turns = str(fm.get("maxTurns") or "")
+    if turns and not (turns.isdigit() and int(turns) > 0):
+        errors.append(f"maxTurns must be a positive number (found '{turns}')")
+    if not turns and name != HELPER and not can_edit(tools, fm):
+        warnings.append("read-only agent without 'maxTurns'; a cap (reviewers 15, planner 30) stops a stuck run")
+
     if len(body.strip()) < 80:
         errors.append("system prompt (body) is missing or nearly empty")
     if "{{" in text:
@@ -300,6 +343,8 @@ def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
         e, w = check_contract(name, body, tools, fm)
         errors += e
         warnings += w
+        if MARKER_RE.search(body):   # the report level is a recorded decision, like model and tools
+            SETTINGS[name] = dict(fm, report=report_level(section(body, "How to work")))
     return errors, warnings
 
 
@@ -372,15 +417,20 @@ def check_agent_table(text: str, agent_names: list[str], where: str) -> tuple[li
 def validate_claude_md(path: Path, agent_names: list[str]) -> tuple[list[str], list[str]]:
     text = path.read_text(encoding="utf-8", errors="replace")
     begin, end = "<!-- BEGIN generate-project-agents -->", "<!-- END generate-project-agents -->"
+    size = []
+    lines = len(text.splitlines())
+    if lines > CLAUDE_MD_MAX:
+        size.append(f"{lines} lines; CLAUDE.md loads into every session and every agent, so aim for under "
+                    f"{CLAUDE_MD_MAX} and move workflow detail into a skill")
     if begin not in text or end not in text:
-        return ["no managed block"], []
+        return ["no managed block"], size
     block = text[text.index(begin):text.index(end)]
     agent_names = [a for a in agent_names if a != HELPER]
     errors, warnings = check_agent_table(section(block, "Agent team"), agent_names, "CLAUDE.md agent table")
     for agent in agent_names:
         if f"`{agent}`" not in block:
             warnings.append(f"agent '{agent}' is not mentioned in the managed block")
-    return errors, warnings
+    return errors, size + warnings
 
 
 def validate_decisions(manifest: Path, agent_names: list[str]) -> tuple[list[str], list[str]]:
@@ -477,4 +527,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    utf8_stdio()
     sys.exit(main(sys.argv[1:]))

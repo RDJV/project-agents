@@ -42,7 +42,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _paths import norm_path  # noqa: E402
+from _paths import norm_path, utf8_stdio  # noqa: E402
 
 
 class EditError(Exception):
@@ -210,4 +210,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    utf8_stdio()
     sys.exit(main(sys.argv[1:]))

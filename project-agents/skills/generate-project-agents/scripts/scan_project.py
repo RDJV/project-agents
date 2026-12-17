@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manifest as manifest_mod  # noqa: E402
-from _paths import command_lines, norm_path, print_commands, temp_file  # noqa: E402
+from _paths import command_lines, norm_path, print_commands, temp_file, utf8_stdio  # noqa: E402
 from validate_agents import parse_frontmatter  # noqa: E402
 
 IGNORED_DIRS = {
@@ -72,6 +72,7 @@ TEXT_SIGNATURES = {
         ("spring-boot-starter-security", "security", "Spring Security"),
         ("spring-security", "security", "Spring Security"),
         ("sentry", "errors", "Sentry"), ("bugsnag", "errors", "Bugsnag"), ("rollbar", "errors", "Rollbar"),
+        ("jmh-core", "performance", "JMH"), ("gatling", "performance", "Gatling"),
     ],
     "python": [
         ("django", "framework", "Django"), ("fastapi", "framework", "FastAPI"), ("flask", "framework", "Flask"),
@@ -79,20 +80,23 @@ TEXT_SIGNATURES = {
         ("ruff", "lint", "Ruff"), ("black", "lint", "Black"), ("mypy", "lint", "mypy"),
         ("pip-audit", "security", "pip-audit"), ("sentry-sdk", "errors", "Sentry"),
         ("bugsnag", "errors", "Bugsnag"), ("rollbar", "errors", "Rollbar"),
+        ("pytest-benchmark", "performance", "pytest-benchmark"), ("locust", "performance", "Locust"),
     ],
     "php": [
         ("laravel/framework", "framework", "Laravel"), ("symfony/", "framework", "Symfony"),
         ("phpunit", "test", "PHPUnit"), ("pestphp", "test", "Pest"), ("phpstan", "lint", "PHPStan"),
         ("doctrine/migrations", "migrations", "Doctrine Migrations"), ("sentry", "errors", "Sentry"),
+        ("phpbench", "performance", "PHPBench"),
     ],
     "ruby": [
         ("rails", "framework", "Rails"), ("rspec", "test", "RSpec"), ("rubocop", "lint", "RuboCop"),
-        ("sentry-ruby", "errors", "Sentry"),
+        ("sentry-ruby", "errors", "Sentry"), ("benchmark-ips", "performance", "benchmark-ips"),
     ],
     "dotnet": [
         ("microsoft.aspnetcore", "framework", "ASP.NET Core"), ("microsoft.net.sdk.web", "framework", "ASP.NET Core"),
         ("xunit", "test", "xUnit"), ("nunit", "test", "NUnit"), ("mstest", "test", "MSTest"),
         ("microsoft.entityframeworkcore", "data", "EF Core"), ("sentry", "errors", "Sentry"),
+        ("benchmarkdotnet", "performance", "BenchmarkDotNet"),
     ],
     "go": [
         ("github.com/gin-gonic/gin", "framework", "Gin"), ("github.com/labstack/echo", "framework", "Echo"),
@@ -100,6 +104,7 @@ TEXT_SIGNATURES = {
     ],
     "rust": [
         ("actix-web", "framework", "Actix Web"), ("axum", "framework", "Axum"), ("sqlx", "data", "SQLx"),
+        ("criterion", "performance", "Criterion"),
     ],
 }
 
@@ -119,6 +124,9 @@ NODE_SIGNATURES = [
     ("openapi-typescript", "api", "OpenAPI client generation"), ("@openapitools/openapi-generator-cli", "api", "OpenAPI client generation"),
     ("orval", "api", "OpenAPI client generation"), ("@hey-api/openapi-ts", "api", "OpenAPI client generation"),
     ("@sentry/", "errors", "Sentry"), ("@bugsnag/", "errors", "Bugsnag"), ("rollbar", "errors", "Rollbar"),
+    ("k6", "performance", "k6"), ("@types/k6", "performance", "k6"), ("autocannon", "performance", "autocannon"), ("tinybench", "performance", "Tinybench"),
+    ("benchmark", "performance", "Benchmark.js"), ("artillery", "performance", "Artillery"),
+    ("@lhci/cli", "performance", "Lighthouse CI"), ("lighthouse", "performance", "Lighthouse"),
 ]
 
 CI_FILES = {
@@ -554,13 +562,21 @@ def claude_details(proj: Path, agents_dir: Path, skills_dir: Path) -> tuple[list
     agents, skills, files = [], [], []
     for p in (sorted(agents_dir.rglob("*.md")) if agents_dir.is_dir() else []):
         text = read_text(p, 200_000)
-        fm = parse_frontmatter(text)[0] or {}
+        fm, body, _ = parse_frontmatter(text)
+        fm = fm or {}
+        marker = manifest_mod.agent_version(p)
         files.append(p)
         agents.append({
             "name": str(fm.get("name") or p.stem), "file": p.relative_to(proj).as_posix(),
             "description": str(fm.get("description") or "")[:300], "model": fm.get("model") or None,
             "tools": fm.get("tools") or None, "lines": text.count("\n") + 1,
             "generated": "generate-project-agents: agent=" in text,
+            # what a run of this agent costs: read by the improve-agents skill
+            "version": marker[1] if marker else None,
+            "effort": fm.get("effort") or None, "max_turns": fm.get("maxTurns") or None,
+            "skills": fm.get("skills") or None, "disallowed_tools": fm.get("disallowedTools") or None,
+            "description_chars": len(str(fm.get("description") or "")),
+            "prompt_lines": len(body.strip().splitlines()),
         })
     for p in (sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []):
         fm = parse_frontmatter(read_text(p, 200_000))[0] or {}
@@ -571,6 +587,36 @@ def claude_details(proj: Path, agents_dir: Path, skills_dir: Path) -> tuple[list
             "description": str(fm.get("description") or "")[:300], "generated": rel in tracked,
         })
     return agents, skills, files
+
+
+def report_stats(proj: Path, agent_names: list[str]) -> dict:
+    """Per agent: how many report files it has written and their median length in lines."""
+    settings = manifest_mod.load(proj)["settings"] if (proj / manifest_mod.MANIFEST).exists() else {}
+    pattern = settings.get("report_pattern")
+    base = settings.get("report_dir") or manifest_mod.DEFAULT_REPORT_DIR
+    out: dict = {}
+    for name in agent_names:
+        if pattern:
+            folder = pattern.replace("<agent>", name).rsplit("/", 1)[0]
+            if "<" in folder:   # the date or subject is a folder: no single directory per agent
+                continue
+            d = proj / folder
+        else:
+            d = proj / base / name
+        if not d.is_dir():
+            continue
+        sizes = sorted(len(read_text(f).splitlines()) for f in d.glob("*.md"))
+        if sizes:
+            out[name] = {"dir": d.relative_to(proj).as_posix(), "count": len(sizes),
+                         "median_lines": sizes[len(sizes) // 2]}
+    return out
+
+
+def managed_block_lines(text: str) -> int:
+    begin, end = "<!-- BEGIN generate-project-agents -->", "<!-- END generate-project-agents -->"
+    if begin not in text or end not in text or text.index(begin) > text.index(end):
+        return 0
+    return len(text[text.index(begin):text.index(end) + len(end)].splitlines())
 
 
 def undocumented_scripts(scripts: dict, claude_text: str) -> list[str]:
@@ -718,6 +764,9 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         "agents": sorted(p.stem for p in agents_dir.rglob("*.md")) if agents_dir.is_dir() else [],
         "skills": sorted(p.parent.name for p in skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else [],
         "has_managed_block": claude_md.exists() and "BEGIN generate-project-agents" in read_text(claude_md),
+        # CLAUDE.md loads into the main session and every agent; the docs advise under 200 lines
+        "claude_md_lines": len(read_text(claude_md).splitlines()) if claude_md.exists() else 0,
+        "managed_block_lines": managed_block_lines(read_text(claude_md)) if claude_md.exists() else 0,
         "manifest": (proj / ".claude" / "generate-project-agents.json").exists(),
         # none | unmanaged | adopted | generated | mixed; "unmanaged" is a hand-built team: ask before proposing
         "team_state": manifest_mod.team_state(proj),
@@ -727,6 +776,8 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         "guard_tests": guard_tests[:15],
         "guard_scripts": [],   # package.json scripts that run such a test or read those files
         "conventions": find_conventions(proj, claude_md, own_files),
+        # report files per agent (count, median length), under the report directory or the project's pattern
+        "reports": report_stats(proj, [a["name"] for a in agent_details]),
     }
     info["migrations"] = find_migrations(proj, info["migration_dirs"], migration_configs, node_deps)
     info["migration_dirs"] = [m["dir"] for m in info["migrations"]]
@@ -854,4 +905,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    utf8_stdio()
     sys.exit(main())

@@ -14,6 +14,8 @@ How to fill it in:
   (`Status:`, `Verdict:`, `Security-sensitive:`, `Size:` … and their values) and the `## Team` heading in English.
 - When the project has a `report_pattern`, use it wherever the template shows
   `{{report dir}}/<agent>/v<version>-<subject>-<date>.md`.
+- Keep the rules that hold the cost down as they are: the "Trivial" route, one reviewer at a time, and "open the
+  report only when the return leaves something out". Don't add "run all reviewers" shortcuts.
 - Don't generate this skill when the project already has its own workflow skill (see `claude.skill_details` in the
   scan) unless the user asks for it; two skills that claim the same requests make it unpredictable which one starts.
 
@@ -43,13 +45,14 @@ Give every delegation two extra lines, so all reports of one task share a name a
   hyphens that you choose once and reuse for the whole task.
 - `Date:` today's date as `YYYY-MM-DD`.
 
-Each agent writes its detailed report to `{{report dir}}/<agent>/v<version>-<subject>-<date>.md` and returns a
-short summary that starts with fixed lines. Act on those lines; open the report file only when you need the detail
-(for example the full plan to show the user, or the reasoning behind a blocking finding).
+Each agent returns a short summary that starts with fixed lines, and writes a detailed report to
+`{{report dir}}/<agent>/v<version>-<subject>-<date>.md` when its report level asks for one. Act on the return; open
+the report file only when you need what the return leaves out: the full plan to show the user, or findings beyond
+the ones listed (the number after `Blocking:`, `Should fix:` or `Findings:` says how many there are).
 
 - `Agent: <name> v<version>`: note it; the summary lists which agent versions did the work.
-- `Report: <path>`: note it for the summary. `Report: not written: <why>` means you save the agent's return to
-  that path yourself.
+- `Report: <path>`: note it for the summary. `Report: none` means the agent had nothing to record, which is a
+  normal result. `Report: not written: <why>` means you save the agent's return to that path yourself.
 - `Status: blocked` or `needs decision`: stop that step. Resolve the question, asking the user when it is theirs to
   decide, then delegate again. Don't work around it.
 - `Scope: larger than planned`: pause and go back to the user with what the agent found before continuing.
@@ -58,7 +61,9 @@ short summary that starts with fixed lines. Act on those lines; open the report 
 - `Size:` (planner): use it to correct your own size estimate.
 
 A return without its `Agent:`, `Status:` and `Report:` lines is incomplete: ask the agent to report in its fixed
-format.
+format. A return that Claude Code marks as partial means the agent reached its turn limit: resume it once so it can
+finish. If it stops again, narrow the task (fewer files, one question) or tell the user; don't start the same task
+from scratch.
 
 ## Team
 
@@ -87,9 +92,10 @@ the planner reports its own `Size:` line.
 
 | Size | Typical signs | Route |
 |---|---|---|
-| **Small** | One or two files, clear fix, no design choice | No Explore, no `planner`. State a three-line plan and implement it yourself (even when implementers exist). Then one `code-reviewer` pass; `test-writer` only if behavior changed. |
+| **Trivial** | A typo, a comment, formatting, docs only, a config value | No agents at all. Make the change. |
+| **Small** | One or two files, clear fix, no design choice | No Explore, no `planner`. State a three-line plan and implement it yourself (even when implementers exist). Then one `code-reviewer` pass when the diff changes behavior; `test-writer` only if behavior changed. |
 | **Medium** | Several files or one module, some design choices | Full workflow. Verify once, after all steps. |
-| **Large** | Several modules{{ or repos}}, a data migration, a breaking or security-relevant change | Full workflow. Verify after each logical group of steps, and always run `security-dependency-checker`. |
+| **Large** | Several modules{{ or repos}}, a data migration, a breaking or security-relevant change | Full workflow. Verify after each logical group of steps. |
 
 When in doubt between two sizes, take the larger. If the user asks for a plan, always use `planner`.
 
@@ -137,16 +143,23 @@ Work through the approved steps in order.
 - `error-investigator`: when the request starts from an error report or stack trace, run it in Phase 1 and give its
   findings to the planner (or use them directly for a small fix).
 - `docs-writer`: runs in Phase 6, after the code is verified, when user-facing behavior or setup changed.
+- `performance-reviewer`: runs in Phase 6, after `code-reviewer`, only when the diff touches
+  {{the hot paths its prompt names}} or the plan marks a step as performance-relevant.
 
 ## Phase 6: Verify
 
 When: small, once at the end (reviewer only, tests if behavior changed); medium, once after all steps; large, after
-each logical group of steps.
+each logical group of steps. A step is ready for review when it is complete and its diff is more than a typo, a
+comment, formatting or docs.
 
-1. `test-writer`: add or update tests for the changed behavior, run them, report results.
+Reviewers run one after another, not all at once: `code-reviewer` first, the others only when their trigger matches.
+A reviewer whose trigger does not match is not run "to be sure".
+
+1. `test-writer`: when behavior changed, add or update tests, run them, report results.
 2. `code-reviewer`: review the diff against the plan and the CLAUDE.md conventions.
-3. `security-dependency-checker`: when a dependency manifest or lockfile changed, when the reviewer reports
-   `Security-sensitive: yes`, and always for large tasks. `Highest severity: critical` or `high` is blocking.
+3. `security-dependency-checker`: only when a dependency manifest or lockfile changed, the diff touches
+   security-sensitive code (auth, crypto, permissions, input parsing, secrets), or the reviewer reports
+   `Security-sensitive: yes`. `Highest severity: critical` or `high` is blocking.
 4. Fix blocking findings and verify again. After two rounds with blocking findings left, stop and show the user what
    is still open.
 
@@ -157,13 +170,14 @@ Before the summary, run the full check:
 ## Phase 7: Summary
 
 Report what changed{{ per repo}}, test results, review findings that remain (non-blocking), the agents that did the
-work with their versions and report files (for example "planner v1.0.0 — {{report dir}}/planner/v1.0.0-ABC-123-2026-01-15.md"),
+work with their versions and the report files they wrote (for example "planner v1.0.0 — {{report dir}}/planner/v1.0.0-ABC-123-2026-01-15.md"),
 and a suggested commit message{{ in the project's convention, e.g. "ABC-123: <summary>"}}. Don't commit, push or open a merge request unless
 the user asks.
 
 ## Skip the workflow when
 
 - The user asks a question about the code.
-- The change is a single obvious edit (typo, rename in one file, config value). Just make it.
-- The user explicitly says to skip planning. Still offer a `code-reviewer` pass at the end.
+- The change is trivial: a typo, a comment, formatting, docs only, a rename in one file, a config value. Make it and
+  run no agent.
+- The user explicitly says to skip planning. Offer a `code-reviewer` pass at the end when the diff changes behavior.
 ````

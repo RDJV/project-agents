@@ -1,7 +1,7 @@
 {
   "name": "project-agents",
-  "version": "1.5.0",
-  "description": "Generates a tailored team of Claude Code subagents for a repository or workspace, wires them into CLAUDE.md and adds a plan-then-implement workflow skill. Audits or adopts a team the project already has. Ships the generate-project-agents skill, its helper agent and a feedback skill.",
+  "version": "1.6.0",
+  "description": "Generates a tailored team of Claude Code subagents for a repository or workspace, wires them into CLAUDE.md and adds a plan-then-implement workflow skill. Audits or adopts a team the project already has, and brings an existing team up to date after a plugin update. Ships the generate-project-agents and improve-agents skills, their helper agent and a feedback skill.",
   "author": { "name": "Roland" },
   "homepage": "https://github.com/RDJV/project-agents",
   "repository": "https://github.com/RDJV/project-agents",

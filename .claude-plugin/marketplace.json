@@ -6,7 +6,7 @@
     {
       "name": "project-agents",
       "source": "./project-agents",
-      "description": "Generates a tailored team of Claude Code subagents for a repository or workspace, wires them into CLAUDE.md and adds a plan-then-implement workflow skill."
+      "description": "Generates a tailored team of Claude Code subagents for a repository or workspace, wires them into CLAUDE.md, adds a plan-then-implement workflow skill, and keeps an existing team up to date and cheap to run."
     }
   ]
 }

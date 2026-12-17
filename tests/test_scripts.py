@@ -29,6 +29,19 @@ def run(script: str, *args) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, encoding="utf-8")
 
 
+def run_ansi(script: str, *args, stdin: str | None = None) -> subprocess.CompletedProcess:
+    """Run a script the way a Windows shell with a redirected stream does: the ANSI code page unless the
+    script itself asks for UTF-8. Bytes go in and come out as UTF-8."""
+    import os
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    env.pop("PYTHONUTF8", None)
+    result = subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True,
+                            input=stdin.encode("utf-8") if stdin is not None else None, env=env)
+    result.stdout = result.stdout.decode("utf-8", errors="replace")
+    result.stderr = result.stderr.decode("utf-8", errors="replace")
+    return result
+
+
 def scan(root: Path) -> dict:
     with tempfile.TemporaryDirectory() as out_dir:
         out = Path(out_dir) / "scan.json"
@@ -506,6 +519,293 @@ The user read this text and approved posting it. Quotes from project files: none
         self.assertEqual(run("manifest.py", "setting", self.root, "feedback=always").returncode, 2)
 
 
+def manifest_changed(root: Path) -> dict:
+    result = run("manifest.py", "changed", root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout)
+
+
+def plugin_version() -> str:
+    return json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+
+
+class TeamVersion(TempProject):
+    """Which plugin version a team matches: set at generation, moved only by `upgraded`."""
+
+    def test_first_record_sets_it_and_other_commands_leave_it_alone(self):
+        team = fixtures.generated_team(self.root)
+        self.assertEqual(run("manifest.py", "record", self.root, ".claude/agents/*.md", team["skill"]).returncode, 0)
+        check = manifest_check(self.root)
+        self.assertEqual((check["team_version"], check["team_version_source"]), (plugin_version(), "recorded"))
+        self.assertTrue(manifest_changed(self.root)["up_to_date"])
+
+        path = self.root / ".claude" / "generate-project-agents.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["team_version"] = "1.4.0"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(run("manifest.py", "setting", self.root, "feedback=never").returncode, 0)
+        self.assertEqual(run("manifest.py", "decide", self.root, "reject", "docs-writer").returncode, 0)
+        self.assertEqual(run("manifest.py", "bump", self.root, team["agent"], "patch").returncode, 0)
+        self.assertEqual(run("manifest.py", "record", self.root, ".claude/agents/*.md").returncode, 0)
+        changed = manifest_changed(self.root)
+        self.assertEqual((changed["team_version"], changed["up_to_date"]), ("1.4.0", False))
+
+        self.assertEqual(run("manifest.py", "upgraded", self.root, "newest").returncode, 2)
+        result = run("manifest.py", "upgraded", self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"1.4.0 -> {plugin_version()}", result.stdout)
+        self.assertTrue(manifest_changed(self.root)["up_to_date"])
+
+    def test_manifest_from_before_1_6_reads_as_legacy(self):
+        fixtures.generated_team(self.root, agent=fixtures.generated_agent())
+        fixtures.manifest_before_1_6(self.root)
+        before = tree(self.root)
+        changed = manifest_changed(self.root)
+        self.assertEqual((changed["team_version"], changed["team_version_source"]), ("1.5.0", "legacy"))
+        self.assertFalse(changed["up_to_date"])
+        states = {f["path"]: (f["kind"], f["state"]) for f in changed["files"]}
+        self.assertEqual(states[".claude/agents/code-reviewer.md"], ("agent", "unchanged"))
+        self.assertEqual(states[".claude/skills/shop-workflow/SKILL.md"], ("skill", "unchanged"))
+        self.assertEqual(states["CLAUDE.md"], ("claude-md-block", "not-recorded"))
+        self.assertEqual(manifest_check(self.root)["team_version_source"], "legacy")
+        self.assertEqual(tree(self.root), before, "check and changed must not write")
+        # a later write by the new plugin must not turn "1.5.0 or older" into the current version
+        self.assertEqual(run("manifest.py", "setting", self.root, "language=nl").returncode, 0)
+        changed = manifest_changed(self.root)
+        self.assertEqual((changed["team_version"], changed["team_version_source"]), ("1.5.0", "legacy"))
+
+    def test_a_team_from_before_1_6_still_validates(self):
+        team = fixtures.generated_team(self.root, agent=fixtures.generated_agent())
+        fixtures.manifest_before_1_6(self.root)
+        result = run("validate_agents.py", self.root / ".claude" / "agents", "--skill", team["skill"],
+                     "--claude-md", team["claude_md"])
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("read-only agent without 'maxTurns'", result.stdout)
+
+    def test_without_generated_files_there_is_no_team_version(self):
+        fixtures.dutch_team(self.root)
+        self.assertEqual(run("manifest.py", "adopt", self.root).returncode, 0)
+        check = manifest_check(self.root)
+        self.assertEqual((check["team_version"], check["team_version_source"]), (None, "unknown"))
+        self.assertEqual(run("manifest.py", "upgraded", self.root).returncode, 1)
+
+
+class ChangedFiles(TempProject):
+    """The fingerprint taken at generation time tells a hand edit from an old template."""
+
+    def setUp(self):
+        super().setUp()
+        self.team = fixtures.generated_team(self.root)
+        result = run("manifest.py", "record", self.root, ".claude/agents/*.md", self.team["skill"], "CLAUDE.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Recorded 3 file(s)", result.stdout)
+
+    def states(self) -> dict:
+        return {f["path"]: f["state"] for f in manifest_changed(self.root)["files"]}
+
+    def test_everything_is_unchanged_right_after_recording(self):
+        before = tree(self.root)
+        self.assertEqual(self.states(), {".claude/agents/code-reviewer.md": "unchanged",
+                                         ".claude/skills/shop-workflow/SKILL.md": "unchanged",
+                                         "CLAUDE.md": "unchanged"})
+        self.assertEqual(tree(self.root), before)
+        self.assertTrue(Path(manifest_changed(self.root)["changelog"]).is_file())
+
+    def test_only_the_managed_block_of_claude_md_is_tracked(self):
+        md = self.team["claude_md"]
+        md.write_text(md.read_text(encoding="utf-8").replace("A web shop.", "A web shop with a new intro."),
+                      encoding="utf-8")
+        self.assertEqual(self.states()["CLAUDE.md"], "unchanged")
+        md.write_text(md.read_text(encoding="utf-8").replace("| haiku |", "| sonnet |"), encoding="utf-8")
+        self.assertEqual(self.states()["CLAUDE.md"], "changed")
+        self.assertEqual(manifest_check(self.root)["blocks"], {"CLAUDE.md": "edited"})
+        md.write_text("# Shop\n", encoding="utf-8")
+        self.assertEqual(self.states()["CLAUDE.md"], "missing")
+
+    def test_hand_edit_deletion_and_unrecorded_agent_are_told_apart(self):
+        agent = self.team["agent"]
+        agent.write_text(agent.read_text(encoding="utf-8").replace("built with Vite", "built with Vite 6"),
+                         encoding="utf-8")
+        self.team["skill"].unlink()
+        fixtures.write(self.root, ".claude/agents/planner.md", fixtures.current_agent("planner"))
+        self.assertEqual(self.states(), {".claude/agents/code-reviewer.md": "changed",
+                                         ".claude/skills/shop-workflow/SKILL.md": "missing",
+                                         ".claude/agents/planner.md": "not-recorded",
+                                         "CLAUDE.md": "unchanged"})
+
+    def test_a_claude_md_without_a_block_is_not_recorded(self):
+        fixtures.write(self.root, "docs/CLAUDE.md", "# Docs\n")
+        result = run("manifest.py", "record", self.root, "docs/CLAUDE.md")
+        self.assertIn("no managed block", result.stderr)
+        self.assertNotIn("docs/CLAUDE.md", self.states())
+
+
+class CostWarnings(TempProject):
+    """Warnings about what a team costs on every run. They never fail a team."""
+
+    def validate(self, text: str, *extra) -> subprocess.CompletedProcess:
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", text)
+        return run("validate_agents.py", self.root / ".claude" / "agents", *extra)
+
+    def test_an_agent_as_1_6_writes_it_has_no_warnings(self):
+        result = self.validate(fixtures.current_agent())
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("OK  ", result.stdout)
+        self.assertNotIn("warning", result.stdout)
+
+    def test_missing_model_effort_and_turn_limit(self):
+        result = self.validate(fixtures.current_agent(model=None, effort=None, max_turns=None))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for needle in ("no 'model'", "no 'effort'", "read-only agent without 'maxTurns'"):
+            self.assertIn(needle, result.stdout)
+
+    def test_long_description_and_skills_preload(self):
+        long = "Use proactively when code changed. " + "It also checks many other things in great detail. " * 6
+        result = self.validate(fixtures.current_agent(description=long, frontmatter="skills: shop-workflow"))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("keep it to about 300", result.stdout)
+        self.assertIn("'skills' injects the full skill text", result.stdout)
+
+    def test_turn_limit_must_be_a_number(self):
+        result = self.validate(fixtures.current_agent(max_turns="many"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("maxTurns must be a positive number", result.stdout)
+
+    def test_an_agent_that_edits_needs_no_turn_limit(self):
+        text = fixtures.current_agent(tools="Read, Grep, Glob, Edit, Write, Bash", max_turns=None)
+        self.assertNotIn("maxTurns", self.validate(text).stdout)
+
+    def test_claude_md_over_200_lines(self):
+        team = fixtures.generated_team(self.root)
+        result = run("validate_agents.py", self.root / ".claude" / "agents", "--claude-md", team["claude_md"])
+        self.assertNotIn("warning", result.stdout)
+        team["claude_md"].write_text(team["claude_md"].read_text(encoding="utf-8") + "- a rule\n" * 200,
+                                     encoding="utf-8")
+        result = run("validate_agents.py", self.root / ".claude" / "agents", "--claude-md", team["claude_md"])
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("aim for under 200", result.stdout)
+
+
+class ReportLevels(TempProject):
+    def validate(self, text: str) -> subprocess.CompletedProcess:
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", text)
+        return run("validate_agents.py", self.root / ".claude" / "agents")
+
+    def test_each_level_has_a_valid_form(self):
+        for level, tools in (("always", "Read, Grep, Glob, Bash, Write"),
+                             ("on-findings", "Read, Grep, Glob, Bash, Write"),
+                             ("never", "Read, Grep, Glob, Bash")):
+            result = self.validate(fixtures.current_agent(level=level, tools=tools))
+            self.assertEqual(result.returncode, 0, f"{level}: {result.stdout}")
+            self.assertNotIn("warning", result.stdout, level)
+
+    def test_the_level_is_found_when_the_step_is_wrapped_differently(self):
+        text = fixtures.current_agent().replace("(report level: on-findings;", "(report\n   level:\n   on-findings;")
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", text)
+        self.assertEqual(run("manifest.py", "decide", self.root, "override", "code-reviewer", "report=on-findings")
+                         .returncode, 0)
+        result = run("validate_agents.py", self.root / ".claude" / "agents")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_never_writes_no_report_and_needs_no_write_tool(self):
+        result = self.validate(fixtures.current_agent(level="never"))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("doesn't need the Write tool", result.stdout)
+        mixed = fixtures.current_agent(level="never", tools="Read, Grep, Glob, Bash").replace(
+            "3. Write no report file (report level: never).",
+            "3. Write your detailed report to `docs/agents/code-reviewer/v1.0.0-<subject>-<date>.md` "
+            "(report level: never).")
+        result = self.validate(mixed)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("report level never, but", result.stdout)
+        no_rule = fixtures.current_agent(level="never", tools="Read, Grep, Glob, Bash").replace(
+            "You create and change no files", "You change nothing")
+        self.assertIn("'You create and change no files' rule", self.validate(no_rule).stdout)
+
+    def test_the_level_the_user_chose_is_checked_against_the_file(self):
+        self.assertEqual(self.validate(fixtures.current_agent()).returncode, 0)
+        self.assertEqual(run("manifest.py", "decide", self.root, "override", "code-reviewer", "report=sometimes")
+                         .returncode, 2)
+        self.assertEqual(run("manifest.py", "decide", self.root, "override", "code-reviewer", "report=never")
+                         .returncode, 0)
+        result = self.validate(fixtures.current_agent())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("user set report=never, but the file has report=on-findings", result.stdout)
+        result = self.validate(fixtures.current_agent(level="never", tools="Read, Grep, Glob, Bash"))
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_performance_reviewer_has_its_own_return_lines(self):
+        output = ("Verdict: approve | changes required\nBlocking: <count>\nShould fix: <count>\n"
+                  "Measured: <command → result>\nNot reviewed: <what>")
+        text = fixtures.current_agent("performance-reviewer", model="sonnet", output=output)
+        fixtures.write(self.root, ".claude/agents/performance-reviewer.md", text)
+        result = run("validate_agents.py", self.root / ".claude" / "agents")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        fixtures.write(self.root, ".claude/agents/performance-reviewer.md", text.replace("Measured:", "Timing:"))
+        result = run("validate_agents.py", self.root / ".claude" / "agents")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'Measured:'", result.stdout)
+
+
+class Utf8Streams(TempProject):
+    """The fixed blocks of an agent hold "→" and "…", and the CLAUDE.md block holds "·"."""
+
+    def test_dry_run_prints_a_diff_with_non_ascii_text(self):
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", "- <file:line> <problem>\n")
+        edits = self.root / "improve.edits.json"
+        edits.write_text(json.dumps({"edits": [{"id": "I1", "file": ".claude/agents/code-reviewer.md",
+                                                "old": "<problem>", "new": "<problem> → <what to do> …"}]}),
+                         encoding="utf-8")
+        result = run_ansi("apply_edits.py", self.root, edits, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("+- <file:line> <problem> → <what to do> …", result.stdout)
+        self.assertIn("I1: would apply", result.stdout)
+
+    def test_block_from_stdin_keeps_non_ascii_text(self):
+        block = fixtures.BLOCK.replace("Tickets,", "Test: `npm test` · Lint: `npm run lint`\n\nTickets,")
+        target = self.root / "CLAUDE.md"
+        result = run_ansi("claude_md_block.py", "apply", target, "-", stdin=block)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("`npm test` · Lint", target.read_text(encoding="utf-8"))
+        result = run_ansi("claude_md_block.py", "show", target)
+        self.assertIn("`npm test` · Lint", result.stdout)
+
+    def test_validator_prints_non_ascii_names(self):
+        fixtures.write(self.root, ".claude/agents/prüfer.md", "no frontmatter\n")
+        result = run_ansi("validate_agents.py", self.root / ".claude" / "agents")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("prüfer.md", result.stdout)
+
+
+class ScanForImproveAgents(TempProject):
+    def test_what_a_team_costs_is_in_the_scan(self):
+        fixtures.generated_team(self.root)
+        fixtures.write(self.root, "package.json", json.dumps({
+            "name": "shop", "devDependencies": {"vitest": "^2", "@lhci/cli": "^0.14"}}))
+        for name in ("v1.0.0-SHOP-1-2026-12-01.md", "v1.0.0-SHOP-2-2026-12-02.md", "v1.0.0-SHOP-3-2026-12-03.md"):
+            fixtures.write(self.root, f"docs/agents/code-reviewer/{name}", "# report\n" + "line\n" * 39)
+        project = scan(self.root)["projects"][0]
+        claude = project["claude"]
+        agent = claude["agent_details"][0]
+        self.assertEqual((agent["version"], agent["model"], agent["effort"], agent["max_turns"], agent["skills"]),
+                         ("1.0.0", "haiku", "medium", "15", None))
+        self.assertGreater(agent["description_chars"], 100)
+        self.assertLess(agent["prompt_lines"], agent["lines"])
+        self.assertEqual(claude["claude_md_lines"], 15)
+        self.assertEqual(claude["managed_block_lines"], 11)
+        self.assertEqual(claude["reports"], {"code-reviewer": {"dir": "docs/agents/code-reviewer", "count": 3,
+                                                               "median_lines": 40}})
+        self.assertEqual(project["signals"]["performance"], ["Lighthouse CI"])
+
+    def test_reports_follow_the_project_report_pattern(self):
+        fixtures.generated_team(self.root)
+        pattern = "report_pattern=docs/<agent>/<date>-<subject>.md"
+        self.assertEqual(run("manifest.py", "setting", self.root, pattern).returncode, 0)
+        fixtures.write(self.root, "docs/code-reviewer/2026-12-01-SHOP-1.md", "# report\n")
+        reports = scan(self.root)["projects"][0]["claude"]["reports"]
+        self.assertEqual(reports["code-reviewer"]["count"], 1)
+
+
 class PluginFiles(unittest.TestCase):
     def test_helper_agent_meets_the_contract_and_carries_the_plugin_version(self):
         helper = PLUGIN / "agents" / "agent-team-builder.md"
@@ -522,6 +822,47 @@ class PluginFiles(unittest.TestCase):
         for needle in ("unmanaged", "Audit only", "audit-only recipe", "apply_edits.py", "Open points are the user's"):
             self.assertIn(needle, skill)
         self.assertNotIn("{{", reference.read_text(encoding="utf-8"))
+
+    def test_helper_agent_has_no_cost_warnings(self):
+        result = run("validate_agents.py", PLUGIN / "agents" / "agent-team-builder.md")
+        self.assertNotIn("warning", result.stdout)
+
+    def test_changelog_has_a_section_for_the_plugin_version(self):
+        changelog = (PLUGIN / "CHANGELOG.md").read_text(encoding="utf-8")
+        section = changelog.split(f"## {plugin_version()} ", 1)
+        self.assertEqual(len(section), 2, "no section for the current version")
+        newest = section[1].split("\n## ", 1)[0]
+        self.assertIn("### Generated teams", newest)
+        self.assertIn("### Plugin", newest)
+
+    def test_improve_agents_skill_names_only_what_exists(self):
+        skill = (PLUGIN / "skills" / "improve-agents" / "SKILL.md").read_text(encoding="utf-8")
+        import re
+        scripts = set(re.findall(r'<scripts>/(\w+\.py)', skill))
+        self.assertEqual(scripts, {"scan_project.py", "manifest.py", "validate_agents.py", "apply_edits.py",
+                                   "claude_md_block.py"})
+        for script in scripts:
+            self.assertTrue((SCRIPTS / script).is_file(), script)
+        usage = run("manifest.py").stdout
+        for command in set(re.findall(r'manifest\.py" (\w+)', skill)):
+            self.assertIn(f"manifest.py {command} ", usage, command)
+        for reference in re.findall(r"`([\w-]+\.md)`", skill.split("- Templates:", 1)[1].split("\n", 1)[0]):
+            self.assertTrue((SCRIPTS.parent / "references" / reference).is_file(), reference)
+        helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
+        self.assertIn("improve-agents", helper)
+        self.assertIn("**improve**", helper)
+        generate = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("point to the `improve-agents` skill", generate)
+
+    def test_example_agent_in_the_file_format_passes_without_warnings(self):
+        reference = (SCRIPTS.parent / "references" / "agent-file-format.md").read_text(encoding="utf-8")
+        example = reference.split("````markdown\n", 1)[1].split("\n````", 1)[0] + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = fixtures.write(Path(tmp), ".claude/agents/planner.md", example)
+            result = run("validate_agents.py", agent)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("warning", result.stdout)
+        self.assertIn(f"skill={plugin_version()} -->", example)
 
 
 if __name__ == "__main__":

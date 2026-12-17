@@ -10,9 +10,9 @@ The parts of every generated agent that are fixed. The workflow skill reads the 
 
 - Version marker and versioning rules
 - Required sections
-- Fixed blocks: first step, self-check, report file, boundaries
-- Report file: location, name and template
-- Return format per role
+- Fixed blocks: first step, self-check, report step (one variant per report level), boundaries
+- Report file: location, name, template and length
+- Return format per role, and how long a return may be
 
 ---
 
@@ -35,8 +35,8 @@ python "${CLAUDE_SKILL_DIR}/scripts/manifest.py" bump . .claude/agents/<name>.md
 | Bump | When |
 |---|---|
 | `patch` | Facts refreshed: a command, path, version number or convention changed in the project |
-| `minor` | Instructions changed: how the agent works, what it checks, its description |
-| `major` | The contract changed: role, tools, model, permission mode, or the return or report format |
+| `minor` | Instructions changed: how the agent works, what it checks, its description, its effort or its turn limit |
+| `major` | The contract changed: role, tools, model, permission mode, report level, or the return or report format |
 
 The bump also updates the version in the agent's report path. `manifest.py record` refuses a generated agent whose content changed while its version did not, so a change can't slip through unversioned.
 
@@ -49,7 +49,7 @@ Every generated agent has these four `##` sections, in this order, after a one- 
 | Section | Holds |
 |---|---|
 | `## Context` | Project facts from the scan: stack, layout, conventions, commands. Use `###` subsections (for example `### Workspace`, `### Team`). |
-| `## How to work` | A short numbered list. Starts with the fixed first step. Ends with the fixed self-check (code-changing agents) and the fixed report-file step (every agent). |
+| `## How to work` | A short numbered list. Starts with the fixed first step. Ends with the fixed self-check (code-changing agents) and the fixed report step (every agent, in the variant for its report level). |
 | `## Output` | The fixed return format for the role, in a code block. |
 | `## Boundaries` | The fixed boundaries block, plus role-specific limits. |
 
@@ -73,23 +73,54 @@ Workspace:
 
 ### Self-check (code-changing agents, second-to-last item of "How to work")
 
-A code-changing agent is one that can edit project files (it has `Edit`, or inherits all tools): test-writer, implementers, migration-specialist, api-contract-keeper, docs-writer. The others (planner, code-reviewer, security-dependency-checker, error-investigator) are report-only: the single file they create is their report.
+A code-changing agent is one that can edit project files (it has `Edit`, or inherits all tools): test-writer, implementers, migration-specialist, api-contract-keeper, docs-writer. The others (planner, code-reviewer, security-dependency-checker, error-investigator, performance-reviewer) are report-only: the single file they create is their report.
 
 ```
 N. Before you report, run <the checks for what you changed: test / lint / build command> and fix what you broke.
    Report the commands and their result under "Checks run". If a check can't run here, say so; don't claim it passed.
 ```
 
-### Report file (every agent, last item of "How to work")
+### Report step (every agent, last item of "How to work")
+
+There are three variants, one per **report level**. The level is decided per agent: the catalog's default, or the
+user's choice, recorded with `manifest.py decide . override <name> report=<level>`. The validator reads the level
+from this step, so keep the words `report level: on-findings` and `report level: never` as they are.
+
+| Level | When the report file is written | Default for |
+|---|---|---|
+| `always` | On every run | planner, error-investigator: the report is the product |
+| `on-findings` | Only when the return can't hold the result | every other role |
+| `never` | Never; the return is all there is | no role; a user's choice |
+
+`always`:
 
 ```
 N. Write your detailed report to `<report dir>/<name>/v<version>-<subject>-<date>.md` (see "Report file" for the
    name and the template), then return the short summary from "Output" with the path on the `Report:` line.
 ```
 
+`on-findings`:
+
+```
+N. Write your detailed report to `<report dir>/<name>/v<version>-<subject>-<date>.md` only when the summary can't
+   hold the result: you have findings, your status is not `done`, or a check failed (report level: on-findings; see
+   "Report file" for the name and the template). Otherwise write no file and put `none: no findings` on the
+   `Report:` line. Then return the short summary from "Output".
+```
+
+`never`:
+
+```
+N. Write no report file (report level: never). Return the short summary from "Output" with `none` on the `Report:`
+   line.
+```
+
 Fill in `<report dir>`, `<name>` and `<version>` when you write the agent, for example
 `docs/agents/code-reviewer/v1.0.0-<subject>-<date>.md`. Leave `<subject>` and `<date>` as they are; the agent fills
 them in per task.
+
+An agent with level `never` has no `### Report file` subsection and no report path. If it is report-only, leave
+`Write` out of its tools and use the `never` boundary below.
 
 ### Boundaries (every agent)
 
@@ -103,12 +134,22 @@ them in per task.
 - Never overwrite or edit an earlier report. Each task gets a new report file.
 ```
 
-Add for report-only agents (planner, code-reviewer, security-dependency-checker, error-investigator):
+Leave out the last line for an agent with report level `never`.
+
+Add for report-only agents (planner, code-reviewer, security-dependency-checker, error-investigator,
+performance-reviewer):
 
 ```
 - The only file you create is your report under `<report dir>/<name>/`. You change nothing else: no source,
   tests, configuration or other documents. Bash is for these read-only commands only: <list, e.g. `git diff`,
   `git log`, `git status`, `ls`; in a workspace with `git -C <repo>`>.
+```
+
+For a report-only agent with report level `never`, use this line in its place:
+
+```
+- You create and change no files: no source, tests, configuration or documents. Bash is for these read-only
+  commands only: <list, e.g. `git diff`, `git log`, `git status`, `ls`; in a workspace with `git -C <repo>`>.
 ```
 
 Add for agents tied to one repo or directory:
@@ -120,8 +161,10 @@ Add for agents tied to one repo or directory:
 
 ## Report file
 
-Every agent writes one Markdown report per task and returns only a short summary to the main session. The summary
-keeps the main session's context small; the file keeps the reasoning and evidence for people to read later.
+An agent returns only a short summary to the main session, and writes one Markdown report per task when its report
+level asks for one (see "Report step"). The summary keeps the main session's context small; the file keeps the
+reasoning and evidence for people to read later. A run that found nothing has nothing to keep, which is why
+`on-findings` is the default.
 
 **Location.** `<report dir>/<agent name>/v<agent version>-<subject>-<date>.md`
 
@@ -140,7 +183,8 @@ keeps the main session's context small; the file keeps the reasoning and evidenc
 Examples: `docs/agents/planner/v1.0.0-PROJ-123-2026-12-13.md`,
 `docs/agents/code-reviewer/v1.1.0-PROJ-123-2026-12-13-2.md`.
 
-**Template.** The same for every agent; the "Details" section carries the role's full content.
+**Template.** Fixed and compact: what was found, what shows it, and what to do about it. A section that would only
+say "none" or "nothing" is left out.
 
 ```markdown
 # <agent name>: <subject>
@@ -155,30 +199,38 @@ Examples: `docs/agents/planner/v1.0.0-PROJ-123-2026-12-13.md`,
 
 ## Summary
 
-<the outcome in three to six lines: what was found or done, and the verdict where the role has one>
+<one to three lines: the outcome, and the verdict where the role has one>
 
-## Details
+## Findings
 
-<the role's full content: the complete plan with reasoning and alternatives considered; every review finding with
-file, line, why it matters and the suggested change; every test added and what it covers; every security finding
-with severity and remediation; the root-cause analysis>
+### 1. <severity> · <file:line> · <the problem in one line>
 
-## Evidence
-
-<files read, commands run with the relevant output, commits or lines that support the conclusions>
+- Evidence: <the lines, command output or commit that show it; quote at most five lines>
+- Suggested fix: <the change to make>
 
 ## Not done or not checked
 
-<what was out of scope, could not run or was not verified, or "nothing">
+<what was out of scope, could not run or was not verified>
 
 ## Open points
 
-<questions and decisions for the user or the next agent, or "none">
+<questions and decisions for the user or the next agent>
 ```
 
-**What goes where.** The return to the main session holds the fixed lines and at most one line per item. Reasoning,
-long lists, code excerpts and command output belong in the file. If the report can't be written (no write access,
-path problem), say so on the `Report:` line (`Report: not written: <why>`) and put the essentials in the return.
+Roles whose result is not a list of findings use `## Details` in place of `## Findings`: the plan with the reason per
+step and the alternatives rejected (planner), the root-cause analysis (error-investigator), what was changed and why
+(test-writer, implementers and the other writing agents). Evidence goes into the text as `path:line`.
+
+The `### Report file` subsection of an agent states the naming rules and these sections in a few lines, as in the
+example in `agent-file-format.md`.
+
+**Length.** Write what a reader needs to act on: don't restate the task, don't describe how you searched, and don't
+list a finding without a file. A review report rarely needs more than 60 lines; a plan may be longer.
+
+**What goes where.** The return to the main session is about ten lines after the three fixed ones: the verdict, the
+top findings with `file:line`, and counts for the rest. Reasoning, long lists, code excerpts and command output
+belong in the file. If the report can't be written (no write access, path problem), say so on the `Report:` line
+(`Report: not written: <why>`) and put the essentials in the return.
 
 ## Return format per role
 
@@ -190,7 +242,15 @@ Status: done | blocked | needs decision
 Report: <path of the report file>
 ```
 
+The `Report:` line holds the path, or `none: no findings` (level `on-findings`, nothing to record), or `none` (level
+`never`), or `not written: <why>`.
+
 Then the role's lines, in this order. Keep the labels exactly as written, and keep every item to one line; the detail is in the report file.
+
+**How long a return may be.** About ten lines after the three fixed ones. A list shows at most five lines in total,
+the most severe first; the number after the label says how many there are, and the others are in the report (when the
+count is higher than the lines shown, the agent writes a report, whatever else it found). The planner's step list is
+the exception: it comes back in full, one line per step, because the main session works from it.
 
 ### planner
 
@@ -199,13 +259,13 @@ Agent: planner v<version>
 Status: done | blocked | needs decision
 Report: <path of the report file>
 Size: small | medium | large
-Goal: <two or three lines, with the acceptance criteria or the assumptions made>
-Affected areas: <repo or module → files>
-Approach: <the approach, and an alternative only when the trade-off is real>
+Goal: <one line; acceptance criteria and assumptions are in the report>
+Affected areas: <repo or module → files, one line>
+Approach: <one line; an alternative only when the trade-off is real>
 Steps:
 1. [owner] <what to do> — done when <observable result>
-Tests: <what to test and at which level>
-Risks and open questions: <list, or "none">
+Tests: <what to test and at which level, one line>
+Risks and open questions: <count> — <the most important one, or "none">
 ```
 
 `owner` is an agent name or `main`. Size: small = one or two files, no design choice; large = several modules or repos, a data migration, a breaking or security-relevant change; medium = everything between.
@@ -215,26 +275,26 @@ Risks and open questions: <list, or "none">
 ```
 Agent: code-reviewer v<version>
 Status: done | blocked | needs decision
-Report: <path of the report file>
+Report: <path of the report file> | none: no findings
 Verdict: approve | changes required
 Security-sensitive: yes | no — <what, when yes: auth, permissions, crypto, input parsing, secrets, dependency change>
-Blocking:
+Blocking: <count>
 - <file:line> <problem> → <what to do>
-Should fix:
+Should fix: <count>
 - <file:line> <problem> → <what to do>
-Nits:
-- <file:line> <remark>
+Nits: <count>
 Not reviewed: <what you could not check, or "nothing">
 ```
 
-`Verdict: changes required` exactly when the Blocking list is not empty. Write "none" under an empty list.
+`Verdict: changes required` exactly when the Blocking count is not 0. A list with count 0 has no lines under it. Nits
+are counted here and listed only in the report.
 
 ### test-writer
 
 ```
 Agent: test-writer v<version>
 Status: done | blocked | needs decision
-Report: <path of the report file>
+Report: <path of the report file> | none: no findings
 Scope: as planned | larger than planned
 Files changed: <list>
 Tests run: <command> → <passed/failed/skipped counts, or "could not run: <why>">
@@ -248,10 +308,10 @@ Not covered: <gaps left, with the reason, or "none">
 ```
 Agent: security-dependency-checker v<version>
 Status: done | blocked | needs decision
-Report: <path of the report file>
+Report: <path of the report file> | none: no findings
 Highest severity: critical | high | medium | low | none
 Dependency changes: <added / upgraded / removed, with versions, or "none">
-Findings:
+Findings: <count>
 - [severity] <file or package> <problem> → <what to do>
 Commands run: <audit commands and results, or "none available">
 Not checked: <what you could not check, or "nothing">
@@ -262,13 +322,16 @@ Not checked: <what you could not check, or "nothing">
 ```
 Agent: <name> v<version>
 Status: done | blocked | needs decision
-Report: <path of the report file>
+Report: <path of the report file> | none: no findings
 Scope: as planned | larger than planned
 Files changed: <list>
 Checks run: <commands> → <results, or "could not run: <why>">
-Summary: <what was done, in a few lines>
+Summary: <what was done, in one or two lines>
 Follow-up: <what the next step or agent needs to know, or "none">
 ```
+
+For these agents and the test-writer, "findings" in the `on-findings` report step means: something the summary can't
+hold, such as a failed check, a scope that grew, or a follow-up that needs explaining.
 
 ### error-investigator
 
@@ -280,4 +343,19 @@ Root cause: <file:line and explanation, or "not found" with what was ruled out>
 Evidence: <stack frames, log lines, commits that support it>
 Proposed fix: <what to change, and the regression test that would catch it>
 Confidence: high | medium | low
+```
+
+### performance-reviewer
+
+```
+Agent: performance-reviewer v<version>
+Status: done | blocked | needs decision
+Report: <path of the report file> | none: no findings
+Verdict: approve | changes required
+Blocking: <count>
+- <file:line> <problem> → <what to do>
+Should fix: <count>
+- <file:line> <problem> → <what to do>
+Measured: <benchmark or profile command → result, or "not measured: <why>">
+Not reviewed: <what you could not check, or "nothing">
 ```

@@ -8,21 +8,26 @@ Each agent is one Markdown file in `.claude/agents/`: YAML frontmatter, then the
 ---
 name: code-reviewer                 # required; lowercase-with-hyphens, unique, no ":"
 description: >-                     # required; when Claude should delegate (see below)
-  Use proactively right after code has been written or changed in this project ...
-tools: Read, Grep, Glob, Bash, Write  # optional; omit to inherit all tools (incl. MCP)
-model: haiku                        # optional; haiku | sonnet | opus | fable | inherit | full model id
-effort: medium                      # optional; low | medium | high | xhigh | max
+  Use proactively after a completed implementation step with a non-trivial diff ...
+tools: Read, Grep, Glob, Bash, Write  # the minimum for the role; omit only when it needs connected (MCP) tools
+model: haiku                        # always set; haiku | sonnet | opus | fable | full model id
+effort: medium                      # always set; low | medium | high | xhigh | max
+maxTurns: 15                        # read-only roles: 15 reviewers and checkers, 30 planner and investigator
 color: blue                         # optional; red blue green yellow purple orange pink cyan
 ---
 ```
 
 **Write `description` as a `>-` block, as above.** Descriptions are sentences, and a plain one-line value breaks YAML as soon as it contains `: ` ("Use when: …") or ` #`; the agent then fails to load or loads with half a description. A `>-` block has no such traps. The validator rejects unsafe one-line values.
 
-Other supported fields, use only with a reason: `disallowedTools`, `maxTurns`, `skills` (preload skills into the agent), `mcpServers`, `hooks`, `memory` (`user` | `project` | `local`), `background`, `isolation: worktree`, `omitClaudeMd`.
+Other supported fields, use only with a reason: `disallowedTools`, `mcpServers`, `hooks`, `memory` (`user` | `project` | `local`), `background`, `isolation: worktree`, `omitClaudeMd`.
+
+`skills` is off by default: it injects the full text of each listed skill every time the agent starts. Use it only when every run of the agent needs that skill, and state the reason in the proposal.
 
 Notes:
 
-- Listing `tools` excludes anything not listed, including MCP tools. Omit `tools` for agents that need connected tools (issue tracker, error tracker).
+- `model` and `effort` are optional for Claude Code and required here. An agent without them, or with `model: inherit`, runs on whatever the session uses, which is often the most expensive model the user has.
+- List `tools`, the minimum the role needs. Listing excludes everything else, including MCP tools, so omit `tools` only for an agent that needs connected tools (issue tracker, error tracker).
+- `maxTurns` stops a read-only agent that got stuck. Claude Code then returns what the agent has so far, marked as partial, and the agent can be resumed.
 - Don't add a `Skill` entry to `tools`; use the `skills` field to preload a skill.
 - Keep `omitClaudeMd` off. The agents rely on CLAUDE.md for project conventions.
 
@@ -35,10 +40,14 @@ Good shape: **"Use proactively when <situation 1>, <situation 2> or <situation 3
 - Start with "Use proactively when" (or "MUST BE USED when" for steps the workflow depends on, such as planning). This is what makes delegation happen without the user asking.
 - Name the concrete triggers in this project's words: "after changes to the Spring controllers or services", "when a pom.xml or package.json changes".
 - Say what comes back ("Returns a numbered implementation plan with …"), so the caller knows what to expect.
-- Keep it under about 400 characters and make sure no two agents' descriptions overlap.
+- Keep it to about 300 characters, situations only. Every description loads into the main context of every session; what the agent checks and how it works belongs in the prompt. The validator warns above 300.
+- Say what does *not* trigger it when the trigger is broad ("not for typos, comments, formatting or docs-only changes"). A reviewer that runs on every edit costs more than the edits.
+- Make sure no two agents' descriptions overlap.
+
+Triggers this skill uses: reviewers run after a completed implementation step with a non-trivial diff. The security checker runs when a dependency manifest or lockfile changes, when security-sensitive code is touched, or when the reviewer escalates.
 
 Weak: `Expert code reviewer with deep knowledge of best practices.`
-Strong: `Use proactively after code in this project has been written or changed, before committing or opening a merge request. Reviews the diff against the approved plan and CLAUDE.md conventions. Returns only findings that matter, grouped as blocking / should fix / nit.`
+Strong: `Use proactively after a completed implementation step with a non-trivial diff, before committing. Not for typos, comments, formatting or docs-only changes. Returns a verdict and the top findings with file:line.`
 
 ## Writing the system prompt
 
@@ -47,15 +56,15 @@ The structure is fixed; `references/agent-contracts.md` has the literal blocks a
 1. **Version marker** as the first line under the frontmatter.
 2. **Role in one or two sentences**, including what the agent does *not* do.
 3. `## Context`: project facts from the scan: stack, layout, conventions, the commands it will need. Be specific ("tests: `./mvnw -pl api test`"), not generic. Use `###` subsections.
-4. `## How to work`: a short numbered list. Step 1 is the fixed "read CLAUDE.md" step; code-changing agents add the fixed self-check; the last step is always the fixed report-file step.
-5. `## Output`: the fixed return format for the role, in a code block, starting with `Agent: <name> v<version>`, `Status:` and `Report:`.
+4. `## How to work`: a short numbered list. Step 1 is the fixed "read CLAUDE.md" step; code-changing agents add the fixed self-check; the last step is always the fixed report step, in the variant for the agent's report level.
+5. `## Output`: the fixed return format for the role, in a code block, starting with `Agent: <name> v<version>`, `Status:` and `Report:`. About ten lines come back to the main session, not the report.
 6. `## Boundaries`: the fixed boundaries block plus role-specific limits.
 
 What you write yourself is the role statement, the Context, and the middle steps of How to work. That is where the project-specific value is; explain the reasons behind rules instead of stacking MUSTs, because the agent applies a rule better when it knows what the rule protects.
 
-Every agent carries a short `### Report file` subsection under "How to work" (as in the example) so it knows the naming rules and the template without access to this skill.
+Every agent that can write a report (report level `always` or `on-findings`) carries a short `### Report file` subsection under "How to work" (as in the example) so it knows the naming rules and the template without access to this skill.
 
-Aim for 60 to 110 lines. Long prompts cost tokens on every delegation.
+Aim for 60 to 110 lines. Long prompts cost tokens on every delegation. Don't repeat conventions that CLAUDE.md already states: the agent reads CLAUDE.md in its first step.
 
 In single-repo mode the example below applies with `### Workspace` replaced by `### Project` (stack, layout, commands) and plain `git` and build commands.
 
@@ -66,14 +75,15 @@ In single-repo mode the example below applies with `### Workspace` replaced by `
 name: planner
 description: >-
   MUST BE USED before implementing a ticket, feature, bug fix or refactor that is more than a small change (more than
-  two files, more than one repo, or a design choice), and whenever the user asks for a plan. Returns a step-by-step
-  implementation plan that assigns each step to an agent or the main session, with risks, tests and open questions.
+  two files or repos, or a design choice), and when the user asks for a plan. Returns a step-by-step plan with an
+  owner per step.
 tools: Read, Grep, Glob, Bash, Write
 model: opus
 effort: high
+maxTurns: 30
 color: purple
 ---
-<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.5.0 -->
+<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.6.0 -->
 
 You are the planner for this workspace. You turn a request into an implementation plan that other agents and the main
 session carry out. You do not write or change code; the only file you create is your report.
@@ -113,8 +123,9 @@ Sessions start in the workspace root, which is not inside a repo: git needs `-C 
 `<subject>` is the ticket key (`ABC-123`) or, without one, a topic of two to five lowercase words with hyphens.
 `<date>` is `YYYY-MM-DD`. Use the `Subject:` and `Date:` you were given; otherwise derive the subject from the task
 and take the system date. If the file exists, add `-2`, `-3` … before `.md`. Sections: a header table (Agent,
-Date, Subject, Status, Task), then `## Summary`, `## Details` (the full plan with reasoning and the alternatives
-you rejected), `## Evidence`, `## Not done or not checked`, `## Open points`.
+Date, Subject, Status, Task), then `## Summary` (one to three lines) and `## Details` (the plan with the reason per
+step and the alternatives you rejected, evidence as `path:line`). Add `## Not done or not checked` and
+`## Open points` only when there is something to put there. Leave out the task restated and how you searched.
 
 ## Output
 
@@ -123,17 +134,17 @@ Agent: planner v1.0.0
 Status: done | blocked | needs decision
 Report: <path of the report file>
 Size: small | medium | large
-Goal: <two or three lines, with the acceptance criteria or the assumptions made>
-Affected areas: <repo or module → files>
-Approach: <the approach, and an alternative only when the trade-off is real>
+Goal: <one line; acceptance criteria and assumptions are in the report>
+Affected areas: <repo or module → files, one line>
+Approach: <one line; an alternative only when the trade-off is real>
 Steps:
 1. [owner] <what to do> — done when <observable result>
-Tests: <what to test and at which level>
-Risks and open questions: <list, or "none">
+Tests: <what to test and at which level, one line>
+Risks and open questions: <count> — <the most important one, or "none">
 ```
 
 Size: small = one or two files, no design choice; large = several modules or repos, a data migration, a breaking or
-security-relevant change; medium = everything between.
+security-relevant change; medium = everything between. Every step gets one line; everything else is in the report.
 
 ## Boundaries
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -17,6 +18,16 @@ _DRIVE_STYLES = (
     re.compile(r"^/mnt/([A-Za-z])(?:/(.*))?$"),
     re.compile(r"^/([A-Za-z])(?:/(.*))?$"),
 )
+
+
+def utf8_stdio() -> None:
+    """Read and write UTF-8 on stdin, stdout and stderr. On Windows a redirected stream uses the ANSI code
+    page otherwise, which turns "·" into mojibake on the way in and fails on "→" on the way out."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass   # a replaced or closed stream: leave it as it is
 
 
 def norm_text(value, windows: bool | None = None) -> str:
@@ -76,6 +87,7 @@ def command_lines(root: Path, scripts: Path | None = None) -> dict:
                 "Chain with ';' in PowerShell and with '&&' in bash.",
         "scan": scan,
         "manifest_check": check,
+        "manifest_changed": f"{exe} {quoted(scripts / 'manifest.py')} changed {quoted(root)}",
         "validate": f"{exe} {quoted(scripts / 'validate_agents.py')} {quoted(root / '.claude' / 'agents')}",
         "apply_edits_dry_run": f"{exe} {quoted(scripts / 'apply_edits.py')} {quoted(root)} <edits.json> --dry-run",
         "powershell_chain": f"{scan}; {check}",
@@ -86,7 +98,7 @@ def command_lines(root: Path, scripts: Path | None = None) -> dict:
 def print_commands(root: Path) -> None:
     cmds = command_lines(root)
     print("Commands for this machine:")
-    for key in ("scan", "manifest_check", "validate", "apply_edits_dry_run"):
+    for key in ("scan", "manifest_check", "manifest_changed", "validate", "apply_edits_dry_run"):
         print(f"  {cmds[key]}")
     print(f"PowerShell, both at once:\n  {cmds['powershell_chain']}")
     print(f"Git Bash / bash, both at once:\n  {cmds['bash_chain']}")
