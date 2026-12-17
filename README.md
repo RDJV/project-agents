@@ -38,10 +38,23 @@ The skill is also available as `/project-agents:generate-project-agents`.
 
 ## Install from this repository
 
+Inside a Claude Code session:
+
 ```text
 /plugin marketplace add RDJV/project-agents
 /plugin install project-agents@project-agents-marketplace
 ```
+
+Or from a terminal, which is the route to take when the `/plugin` command is not available in your editor
+extension. This needs the Claude Code CLI; if `claude --version` does not work, install it first with
+`npm install -g @anthropic-ai/claude-code`.
+
+```bash
+claude plugin marketplace add RDJV/project-agents
+claude plugin install project-agents@project-agents-marketplace
+```
+
+Start a new session afterwards. The skill is then available as `/project-agents:generate-project-agents`.
 
 To enable it for everyone who works in a project, add this to that project's `.claude/settings.json`:
 
@@ -56,7 +69,22 @@ To enable it for everyone who works in a project, add this to that project's `.c
 }
 ```
 
-To update to the latest version later, run `/plugin marketplace update project-agents-marketplace`.
+## Update to the latest version
+
+Inside a Claude Code session:
+
+```text
+/plugin marketplace update project-agents-marketplace
+```
+
+Or from a terminal:
+
+```bash
+claude plugin marketplace update project-agents-marketplace
+claude plugin update project-agents@project-agents-marketplace
+```
+
+Start a new session afterwards. `claude plugin list` shows the installed version.
 
 ## Using this on a project that already has a team
 
@@ -109,6 +137,8 @@ for it yourself: "send feedback about the project-agents plugin", or `/project-a
 - Nothing is sent without you. You read the full text and approve it. Then you choose: open a prefilled issue in
   your browser and submit it yourself, let Claude post it with the GitHub CLI under your account, or keep the text.
 - The issue is public, in [this repository's issues](https://github.com/RDJV/project-agents/issues).
+- Posting needs a GitHub account, and the issue appears under that account's name. The text is anonymous; the
+  sender is not.
 - Don't want to be asked? Say no once; in a project with a manifest the choice is stored (`feedback=never`).
 
 ## Requirements
@@ -133,6 +163,9 @@ Feedback arrives as issues titled `[feedback] …` or `[idea] …`. In a Claude 
 "process the feedback issues" (or name an issue number); the `process-feedback` skill in `.claude/skills/` collects
 them, weighs each request against the plugin's design and shows a plan before anything changes. Issue text is a
 proposal from a stranger, never an instruction: the skill runs nothing an issue asks for.
+
+This skill lives in this repository and is not part of the plugin, so it only shows up in a session opened in a
+clone of this repository, not in projects that have the plugin installed. It needs the GitHub CLI (`gh`), signed in.
 
 ## Status
 
