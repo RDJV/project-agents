@@ -22,7 +22,9 @@ Usage:
 Settings: report_dir (default docs/agents), report_pattern (a full path pattern with <agent>, <subject>,
 <date> and optionally <version>, for a project with its own report convention), language (en, nl, ...),
 versioning (semver | project), team_mode (generated | adopted | alongside), changelog (the project's own),
-feedback (ask | never: whether a run may offer to send feedback to the plugin's maintainer).
+feedback (ask | never: whether a run may offer to send feedback to the plugin's maintainer),
+helper_model (opus | sonnet | haiku | fable: the model the skill passes when it delegates an audit, edits
+or improve task to the helper; without it the helper runs on its own model).
 
 The manifest lives at ROOT/.claude/generate-project-agents.json and is meant to be committed. It keeps
 team_version: the plugin version the team was generated with or last upgraded to. The first record of a
@@ -46,7 +48,7 @@ from claude_md_block import BEGIN, END, problems as block_problems, read as read
 
 MANIFEST = Path(".claude") / "generate-project-agents.json"
 VERSION = 5
-SKILL_VERSION = "1.6.0"   # fallback; the plugin manifest is the source of truth
+SKILL_VERSION = "1.7.0"   # fallback; the plugin manifest is the source of truth
 CHANGELOG = Path(__file__).resolve().parents[3] / "CHANGELOG.md"
 
 
@@ -77,6 +79,8 @@ SETTING_VALUES = {
     "team_mode": {"generated", "adopted", "alongside"},
     "changelog": None,
     "feedback": {"ask", "never"},   # never: don't offer to send feedback to the plugin's maintainer
+    # a model alias for the helper's read-and-report tasks; a delegation takes an alias, not a full model id
+    "helper_model": {"opus", "sonnet", "haiku", "fable"},
 }
 DEFAULT_REPORT_DIR = "docs/agents"
 

@@ -74,6 +74,20 @@ To enable it for everyone who works in a project, add this to that project's `.c
 }
 ```
 
+**What the plugin costs when you don't use it.** The names and descriptions of its three skills and its helper agent
+load into every session of every project where the plugin is enabled: together about 1,100 characters. The skills
+themselves load only when one runs. After a normal install that is every project on your machine. To have it in one
+project only, install it there with a narrower scope, from a terminal in that project:
+
+```bash
+claude plugin install project-agents@project-agents-marketplace --scope local     # only you, only this project
+claude plugin install project-agents@project-agents-marketplace --scope project   # everyone who works in this project
+```
+
+If it is already installed for your user, set `"project-agents@project-agents-marketplace": false` under
+`enabledPlugins` in `~/.claude/settings.json` and `true` in the project's `.claude/settings.local.json`: the local
+setting wins over the project's, and the project's over the user's.
+
 ## Commands
 
 Everything works by asking in plain words; the slash commands do the same and are there when you want to be explicit.
@@ -93,7 +107,8 @@ Nothing is written to your project before you approved a proposal.
 
 | Ask | What it does |
 |---|---|
-| "Apply A1, A3 and A4" | Applies the audit findings you name; the others stay as they are |
+| "Apply A1, A3 and A4" | Applies the audit findings you name; the others stay as they are. When one of them needs another finding, you are told which |
+| "Run the audit on sonnet" | Runs the helper's audit, edits or improve task on a cheaper model, for this run. See "What the helper costs" |
 | "Apply I2 and I5", "apply all", "none" | Applies the `improve-agents` findings you name and raises the version of each changed agent |
 | "Use sonnet for the code-reviewer", "drop the docs-writer" | Changes the proposal. The choice is stored, so later runs keep it and don't ask again |
 | "Let the code-reviewer always write a report" | Sets that agent's report level (`always`, `on-findings` or `never`) |
@@ -153,6 +168,19 @@ comments, formatting or docs-only changes. The security checker runs when a depe
 when security-sensitive code is touched, or when the reviewer escalates. The workflow skill runs the code reviewer
 first and other reviewers only when their trigger matches, and runs no agent at all for a trivial change.
 
+**What the helper costs.** The plugin's own helper agent does the reading and writing of a run, on the most capable
+model. For generating a team that is where the quality comes from. An audit, the edits for approved findings and an
+`improve-agents` run are read-and-report work, and you can run them cheaper: say so in the session ("run the audit on
+sonnet"), or store it for the project:
+
+```bash
+python project-agents/skills/generate-project-agents/scripts/manifest.py setting . helper_model=sonnet
+```
+
+The setting lives in the project's manifest, so a plugin update leaves it alone. An audit-only run writes no
+manifest; there you say it in the session. A cheaper model costs less per run and may miss findings or weigh them
+less well; the edits task loses least. Don't edit the helper's file in the plugin cache: an update overwrites it.
+
 **What agents return.** About ten lines: the verdict, counts, and at most five findings with `file:line`. The
 planner's step list comes back in full. The report level decides when a report file is written as well:
 
@@ -211,11 +239,15 @@ anything and asks one question:
 - The audit follows your project's conventions, not the generator's. It reads them from CLAUDE.md and the existing
   agents: the language, where reports go, how findings are numbered, how agents are versioned, and any test that
   guards the agent files. The report is written in your project's language, at your project's report path.
-- It checks eight things: agent text that contradicts CLAUDE.md, commands that no longer match `package.json` or
-  CI, paths that no longer exist and areas no agent covers, rules no tool enforces, tool sets versus role, model
-  choice, overlap, and consistency between agents, skills and CLAUDE.md.
-- Findings are numbered `A1`, `A2` … with a severity, and evidence as `path:line`. Each file gets a verdict: keep,
-  update or retire. Findings that need your decision are listed apart from those that can be applied directly.
+- It checks nine things: agent text that contradicts CLAUDE.md, commands that no longer match `package.json` or
+  CI, paths that no longer exist (or exist on one person's machine only) and areas no agent covers, rules no tool
+  enforces, tool sets versus role, model choice, overlap, consistency between agents, skills and CLAUDE.md, and how
+  much instruction text loads into every agent start compared with the agents' own prompts.
+- Findings are numbered `A1`, `A2` … with one of two severities (important, suggestion), and evidence as
+  `path:line`. Each file gets a verdict: keep, update or retire. Findings that need your decision are listed apart
+  from those that can be applied directly, and each decision comes as a question with its options, what each one
+  changes, and a recommendation.
+- A saving in size is stated as a count of characters before and after, or marked as an estimate.
 - It never reports that your agents differ from the generator's format, and it doesn't count a team's size against
   it.
 - It creates exactly one file, the report. Nothing under `.claude/`, nothing in CLAUDE.md, no manifest.
@@ -228,8 +260,10 @@ python project-agents/skills/generate-project-agents/scripts/apply_edits.py . <r
 python project-agents/skills/generate-project-agents/scripts/apply_edits.py . <report>.edits.json --ids A1,A3,A4
 ```
 
-A finding is applied only when each of its edits matches exactly once; otherwise nothing is written. If your
-project has its own improvement skill, it can take the edits file instead.
+A finding is applied only when each of its edits matches exactly once; otherwise nothing is written. A finding that
+depends on another one is refused when you leave that other one out, with its id in the message. The run lists every
+changed file with its size before and after. If your project has its own improvement skill, it can take the edits
+file instead.
 
 ## Sharing feedback with the maintainer
 
@@ -243,6 +277,7 @@ for it yourself: "send feedback about the project-agents plugin", or `/project-a
   copied files. A script checks the draft for exactly those things.
 - Nothing is sent without you. You read the full text and approve it. Then you choose: open a prefilled issue in
   your browser and submit it yourself, let Claude post it with the GitHub CLI under your account, or keep the text.
+  The GitHub CLI is offered only when it is installed and signed in; several drafts each get their own link.
 - The issue is public, in [this repository's issues](https://github.com/RDJV/project-agents/issues).
 - Posting needs a GitHub account, and the issue appears under that account's name. The text is anonymous; the
   sender is not.
@@ -267,6 +302,7 @@ noted. From a clone of this repository (use `python3` on macOS and Linux):
 | `python …/scripts/manifest.py check .` | What the plugin generated here, what you edited or deleted since, your stored choices, and the plugin version the team matches |
 | `python …/scripts/manifest.py changed .` | Which generated files differ from what the plugin wrote, and whether the team is up to date with the plugin |
 | `python …/scripts/manifest.py setting . feedback=never` | Stores a project setting, here: don't offer to send feedback. **Writes** the manifest. Without `KEY=VALUE` it only shows the settings |
+| `python …/scripts/manifest.py setting . helper_model=sonnet` | Runs the helper's audit, edits and improve tasks on a cheaper model in this project. **Writes** the manifest |
 | `python …/scripts/validate_agents.py .claude/agents --claude-md CLAUDE.md` | Checks the agent files and the table in `CLAUDE.md`: errors, and warnings about cost |
 | `python …/scripts/claude_md_block.py show CLAUDE.md` | Prints the block the plugin manages in `CLAUDE.md` |
 | `python …/scripts/apply_edits.py . <report>.edits.json --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |
@@ -296,7 +332,8 @@ clone of this repository, not in projects that have the plugin installed. It nee
 
 The scripts are covered by the tests in `tests/`, including a hand-built Dutch team without a manifest, language
 detection, a project with its own version scheme, the anonymity check for feedback, a team with a manifest from
-before 1.6, the report levels and the cost warnings of the validator.
+before 1.6, the report levels and the cost warnings of the validator, the kinds of guard leads, a workspace whose
+conventions differ per kind of file, dependencies between findings, and the length of the plugin's own descriptions.
 
 Version 1.4.0 was run on a real project; the existing-team mode of 1.5.0 came out of that run. The audit and the
 apply step of 1.5.0 were tried once on a test project with planted defects, with a stand-in for the helper agent:
@@ -308,6 +345,9 @@ file. A fresh team came out with no validator warnings. A team built by the inst
 edited by hand, was read as "1.5.0 or older"; `improve-agents` proposed 16 findings, left the hand-edited agent
 alone, and the approved ones were applied, bumped and recorded. Not yet done: a run of 1.6.0 as an installed plugin,
 a run with real `/usage` data, and a before-and-after measurement of tokens on a real ticket.
+
+Version 1.7.0 answers feedback from audits of two real projects with hand-built teams. Its changes to the scripts
+are covered by tests; the changed audit format and the helper's model choice have not yet been run on a real project.
 
 ## License
 

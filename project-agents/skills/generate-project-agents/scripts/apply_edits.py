@@ -16,7 +16,8 @@ EDITS_JSON is the edits file the helper's `edits` task writes next to the audit 
       "follow_up": [
         {"for": ["A1"], "file": ".claude/agents/reviewer.md", "old": "Version: reviewer 1.2", "new": "Version: reviewer 1.3"},
         {"for": ["A1"], "file": ".claude/CHANGELOG.md", "append": true, "new": "- reviewer 1.3: lint command corrected"}
-      ]
+      ],
+      "requires": {"A4": ["A7"]}
     }
 
 - `old` must occur exactly once in the file as it is when the edit is applied (edits to one file run in
@@ -27,6 +28,11 @@ EDITS_JSON is the edits file the helper's `edits` task writes next to the audit 
   is applied when at least one of its `for` ids is applied; a warning follows when not all of them were,
   because its text may then mention a finding that was left out. Write one follow-up per finding (one id
   in `for`) wherever the bookkeeping allows it, so a subset chosen with --ids takes along exactly its own.
+- `requires` names, per finding, the findings it can't be applied without (A4 moves text that only A7
+  cleans up after). A finding whose requirement is not selected, or failed, is not applied, and the
+  message names the missing id. Leave it out when every finding stands on its own.
+- Every changed file is listed with its size in characters before and after, so a promised saving can
+  be compared with the real one.
 - Nothing is written unless every selected edit can be applied; --skip-failed applies the findings that
   can be applied in full and leaves out the rest. --dry-run writes nothing and prints a diff.
 - Line endings of existing files are kept. Files outside ROOT are refused.
@@ -135,6 +141,10 @@ def main(argv: list[str]) -> int:
         edits, follow_up = data.get("edits") or [], data.get("follow_up") or []
         if not isinstance(edits, list) or not isinstance(follow_up, list):
             raise ValueError("'edits' and 'follow_up' must be lists")
+        requires = data.get("requires") or {}
+        if not isinstance(requires, dict):
+            raise ValueError("'requires' must be an object such as {\"A4\": [\"A7\"]}")
+        requires = {str(k): [str(i) for i in (v if isinstance(v, list) else [v]) if i] for k, v in requires.items()}
     except (OSError, ValueError, AttributeError) as exc:
         print(f"error: can't read the edits file: {exc}")
         return 1
@@ -144,9 +154,30 @@ def main(argv: list[str]) -> int:
     selected = [i for i in sorted(known, key=lambda x: (len(x), x)) if wanted is None or i in wanted]
     results: dict[str, str] = {i: "not in the edits file" for i in unknown}
 
+    # A finding goes after the findings it requires, so it can be refused when one of them was.
+    ordered: list[str] = []
+
+    def place(fid: str, trail: tuple = ()):
+        if fid in ordered or fid in trail:
+            return
+        for need in requires.get(fid, []):
+            if need in selected:
+                place(need, trail + (fid,))
+        ordered.append(fid)
+
+    for fid in selected:
+        place(fid)
+
     state: dict = {}
     applied: list[str] = []
-    for fid in selected:
+    for fid in ordered:
+        missing = [n for n in requires.get(fid, []) if n not in applied and n != fid]
+        if missing:
+            need = missing[0]
+            why = ("is not in the edits file" if need not in known else
+                   "was not selected (add it to --ids)" if need not in selected else "was not applied")
+            results[fid] = f"failed: requires {need}, which {why}"
+            continue
         trial = {k: list(v) for k, v in state.items()}
         try:
             for e in edits:
@@ -180,12 +211,20 @@ def main(argv: list[str]) -> int:
     dry = "--dry-run" in flags
     write = not dry and (not failed or "--skip-failed" in flags)
     changed = 0
+    sizes: list[str] = []
     for path, (text, newline, existed) in sorted(state.items()):
         before = read(path)[0] if existed else ""
         if (text if text is not None else "") == before and (text is not None) == existed:
             continue
         changed += 1
         shown = path.relative_to(root).as_posix()
+        if not existed:
+            sizes.append(f"{shown}: new, {len(text or '')} characters")
+        elif text is None:
+            sizes.append(f"{shown}: deleted, was {len(before)} characters")
+        else:
+            share = f" ({(len(text) - len(before)) / len(before):+.0%})" if before else ""
+            sizes.append(f"{shown}: {len(before)} → {len(text)} characters{share}")
         if dry:
             diff = difflib.unified_diff(before.splitlines(), (text or "").splitlines(), f"{shown} (current)",
                                         f"{shown} ({'deleted' if text is None else 'after'})", lineterm="")
@@ -204,6 +243,10 @@ def main(argv: list[str]) -> int:
         print(f"{fid}: {outcome}")
     for w in warnings:
         print(f"warning: {w}")
+    if sizes and (dry or write):
+        print("\nSize per file:")
+        for line in sizes:
+            print(f"  {line}")
     verb = "would change" if dry else ("changed" if write else "left unchanged")
     print(f"\n{len(applied)} of {len(results)} finding(s) can be applied; {changed} file(s) {verb}.")
     return 1 if failed else 0

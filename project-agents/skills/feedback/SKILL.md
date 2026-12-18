@@ -1,11 +1,9 @@
 ---
 name: feedback
 description: >-
-  Drafts feedback for the maintainer of the project-agents plugin and, only after the user approved the exact text,
-  helps post it as a public GitHub issue. Two kinds: an improvement (a run of generate-project-agents fell short and
-  the session had to improvise) and an idea (this project has a structure, agent, convention or workflow the plugin
-  could learn from). Use when the user wants to share feedback, report a problem or gap, or propose an idea for the
-  project-agents plugin, and when generate-project-agents offers it at the end of a run and the user says yes.
+  Drafts feedback or an idea for the maintainer of the project-agents plugin and, after the user approved the exact
+  text, helps post it as a public GitHub issue. Use when the user wants to report a problem or gap in the plugin or
+  propose an idea for it, or says yes when a run of the plugin offers it.
 ---
 
 # Feedback for the plugin's maintainer
@@ -13,6 +11,10 @@ description: >-
 A run on a real project shows what the plugin gets wrong, and real projects contain ideas the plugin doesn't have
 yet. This skill turns either into an issue the maintainer can act on. The issue is public, so the work here is
 mostly about what must *not* go into it.
+
+There are two kinds. An **improvement**: a run of the plugin fell short and the session had to improvise. An
+**idea**: this project has a structure, agent, convention or workflow the plugin could learn from. The skill is used
+when the user asks for it, and when `generate-project-agents` offers it at the end of a run and the user says yes.
 
 ## The rules that don't bend
 
@@ -61,13 +63,19 @@ mostly about what must *not* go into it.
 6. **Hand over the posting.** Only after the yes:
 
    ```bash
-   python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" link <draft>
+   python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" link <draft> [<draft> ...]
    ```
 
-   It prints the repository, the title, a prefilled issue link and a `gh issue create` command. Offer the three ways
-   and let the user choose: open the link and submit it themselves (nothing is posted until they click); let you run
-   the `gh` command, which posts it at once under their account (needs the GitHub CLI, signed in); or take the text
-   and decide later. Run the `gh` command only when the user picked that. Afterwards give them the issue's link.
+   Pass every approved draft in one call: it prints the repository and, per draft, the title and a prefilled issue
+   link, so the user can submit them one after the other. It also checks whether the GitHub CLI is installed and
+   signed in, and prints a `gh issue create` command per draft only when it is.
+
+   Offer only what will work. With a `gh` command in the output there are three ways, and the user chooses: open
+   the link and submit it themselves (nothing is posted until they click); let you run the `gh` command, which posts
+   it at once under their account; or take the text and decide later. Without one, the script says why (not
+   installed, or not signed in): offer the link and the text, mention in one line how to get the CLI working if they
+   want that way next time, and never offer to run `gh`. Run a `gh` command only when the user picked that, one
+   draft at a time. Afterwards give them the issue's link.
 
 ## When there is nothing to send
 

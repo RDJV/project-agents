@@ -158,6 +158,27 @@ TEST_FILE_RE = re.compile(
     r"(^|/)(tests?|__tests__|specs?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]+\.py$|_test\.(py|go)$"
     r"|Tests?\.(java|kt|cs)$|_spec\.rb$", re.I)
 GUARD_RE = re.compile(r"\.claude(?:['\"`]\s*,\s*['\"`]|[/\\]{1,2})(agents|skills)|(CLAUDE\.md)")
+# A guard is code: a test, or a check script. Prose that names the team files (a design document in a
+# test folder) is not a lead.
+GUARD_EXTS = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".scala", ".groovy",
+              ".cs", ".go", ".rb", ".php", ".rs", ".swift", ".dart", ".sh", ".bash", ".ps1"}
+GUARD_SCRIPT_RE = re.compile(r"(^|/)(scripts?|tools)/", re.I)
+GUARD_KINDS = ("reads", "writes", "mention")   # strongest first: the order of the list and of the pick per file
+GUARD_CAP = 15          # the size of the list; `reads` leads are all kept, up to GUARD_READS_CAP
+GUARD_READS_CAP = 40
+COMMENT_LINE_RE = re.compile(r"^\s*(//|#(?![\[!])|\*|/\*|--\s|<!--|\"\"\"|''')")
+GUARD_WRITE_RE = re.compile(
+    r"\b(write\w*|append\w*|mkdir\w*|mkdtemp\w*|makedirs|rm|rm_rf|rmtree|rmSync|rmdir\w*|unlink\w*|remove\w*"
+    r"|delete\w*|copy\w*|cp|cpSync|touch|outputFile\w*|put_contents|create\w*|scaffold\w*|seed\w*)\s*\(", re.I)
+# A path joined onto a temporary or fixture root is a fixture, whatever the call on the line is.
+GUARD_TEMP_RE = re.compile(r"(?<![a-z])te?mp(?![a-z])|te?mp_?(?=dir|root|path|folder|repo|project)|fixture|sandbox"
+                           r"|scratch", re.I)
+GUARD_READ_RE = re.compile(
+    r"\b(read\w*|readdir\w*|glob\w*|rglob|open|exists\w*|scandir|listdir|iterdir|walk\w*|l?stat\w*"
+    r"|file_get_contents|load\w*|parse\w*|Path|join|resolve|get_?content\w*|cat)\s*\(|\bFiles\.\w+\(|\bfs\.\w+\(",
+    re.I)
+STRING_RE = re.compile(r"(['\"`])((?:(?!\1).)*)\1")
+PATH_LITERAL_RE = re.compile(r"^[\w.$<>{}*\\/-]+$")
 
 # Words that are frequent in one language and rare in the others; enough to tell prose languages apart.
 STOPWORDS = {
@@ -171,6 +192,23 @@ STOPWORDS = {lang: set(words.split()) for lang, words in STOPWORDS.items()}
 REPORT_PATH_RE = re.compile(r"""(?<![\w/.-])((?:[\w.-]+/)+[^\s`'"()|]*?(?:<[^>\s]+>|YYYY|\{[^}\s]+\})[^\s`'"()|]*\.md)""")
 VERSION_LINE_RE = re.compile(r"^\s*(?:[-*>]\s*)?[*_`]*(versie|version|versión|fassung)[*_`]*\s*:\s*(.+?)\s*$", re.I)
 FINDING_ID_RE = re.compile(r"(?<![\w-])([A-Z]{1,2})1(?![\w-])")
+# "P1–P4", "P1 to P4", "P1..P4", "P1/P2": a scale or a range, not the first id of a numbering.
+ID_RANGE_AFTER = r"\s*(?:[–—/]|\.\.+|to|through|t/m|tot|bis|à|hasta)\s*%s[2-9]"
+LANGUAGE_RULE_RE = re.compile(
+    r"\b(english|engels|englisch|anglais|inglés|dutch|nederlands|niederländisch|néerlandais|german|duits|deutsch"
+    r"|allemand|french|frans|français|französisch|spanish|spaans|español|spanisch|espagnol)\b", re.I)
+# Text files under .claude/ that the team shares; *.local.* files are personal by design.
+SHARED_TEXT_EXTS = {".md", ".json", ".sh", ".py", ".js", ".mjs", ".cjs", ".ts", ".yml", ".yaml", ".toml", ".txt",
+                    ".ps1"}
+HOME_PATH_RE = re.compile(
+    r"(?:(?<![\w.-])/(?:Users|home)/|(?<![A-Za-z])[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}"
+    r"|(?<![\w.-])/(?:mnt/|cygdrive/)?[a-z]/Users/)([\w.-]+)"
+    # the same path as Claude Code writes it in the name of a project folder: separators become "-"
+    r"|(?<![\w.-])(?:-Users-|-home-|[A-Za-z]--Users-)([A-Za-z0-9_.]+)(?=-)")
+NOT_A_PERSON = {"user", "username", "users", "you", "me", "name", "yourname", "your-name", "your_name", "example",
+                "shared", "public", "default", "runner", "runneradmin", "vscode", "node", "ubuntu", "root", "app",
+                "circleci", "jenkins", "gitpod", "codespace", "vsts", "docker"}
+IMPORT_RE = re.compile(r"(?<![\w`@/.])@((?:~/|\.{1,2}/)?[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]{1,8})(?![\w/])")
 
 
 def read_text(path: Path, limit: int = 400_000) -> str:
@@ -352,9 +390,134 @@ def project_name(proj: Path) -> str:
         m = re.search(r"<artifactId>\s*([^<\s]+)\s*</artifactId>", text)
         if m:
             return m.group(1)
-    for f in sorted(proj.glob("*.code-workspace")):
-        return f.stem
+    # A root often holds one general .code-workspace file and one per repository. A file named after a
+    # folder it lists, or after a folder next to it, names that repository, not the root.
+    stems = [f.stem for f in sorted(proj.glob("*.code-workspace"))]
+    if stems:
+        children = {slugify(p.name) for p in safe_iterdir(proj) if p.is_dir()}
+        children |= {slugify(f.name) for f in workspace_files(proj)[1] if f != proj}
+        own = [s for s in stems if slugify(s) == slugify(proj.name)] or [s for s in stems if slugify(s) not in children]
+        if own:
+            return own[0]
     return proj.name
+
+
+def guard_kind(line: str, match: re.Match) -> str:
+    """What a line that names the team files does with them: `reads` (a guard), `writes` (a fixture) or
+    `mention` (a comment or a sentence). Judged from this one line, so it is a lead, not a verdict."""
+    if COMMENT_LINE_RE.match(line):
+        return "mention"
+    literal = next((m.group(2) for m in STRING_RE.finditer(line) if m.start() <= match.start() < m.end()), None)
+    if literal is not None and not PATH_LITERAL_RE.match(literal):
+        return "mention"                      # a sentence that happens to name the file
+    if GUARD_WRITE_RE.search(line) or GUARD_TEMP_RE.search(line):
+        return "writes"
+    if GUARD_READ_RE.search(line):
+        return "reads"
+    # a path assigned to a variable or passed on; a bare list entry, or a URL such as "/CLAUDE.md", is not
+    if literal is not None and not literal.startswith(("/", "http")) and re.search(r"[=(]", line):
+        return "reads"
+    return "mention"
+
+
+def guard_lead(rel_path: str, text: str) -> dict | None:
+    """The strongest line of one test or script: the first that reads the team files, else the first that
+    writes them, else the first that names them."""
+    best = None
+    for no, line in enumerate(text.splitlines(), 1):
+        m = GUARD_RE.search(line)
+        if not m:
+            continue
+        kind = guard_kind(line, m)
+        if best is None or GUARD_KINDS.index(kind) < GUARD_KINDS.index(best["kind"]):
+            best = {"file": rel_path, "line": no, "kind": kind, "guards": m.group(1) or m.group(2),
+                    "text": line.strip()[:140]}
+            if kind == "reads":
+                break
+    return best
+
+
+def rule_files(proj: Path) -> list[Path]:
+    rules = proj / ".claude" / "rules"
+    return sorted(rules.rglob("*.md")) if rules.is_dir() else []
+
+
+def always_loaded(proj: Path, agent_details: list[dict]) -> dict:
+    """The instruction files that load into the main session and into every subagent start: CLAUDE.md, the
+    rule files without `paths`, and what they import. Set against the agents' own prompts, because a large
+    instruction file is paid for once per agent a run starts."""
+    files: list[dict] = []
+    seen: set[Path] = set()
+    not_counted: list[str] = []
+
+    def add(path: Path, via: str | None, hops: int):
+        resolved = path.resolve()
+        if resolved in seen or not path.is_file():
+            return
+        seen.add(resolved)
+        text = read_text(path)
+        entry = {"file": display_path(resolved, proj.resolve()), "chars": len(text), "lines": len(text.splitlines())}
+        if via:
+            entry["imported_by"] = via
+        files.append(entry)
+        if hops >= 4:                                   # Claude Code follows imports four hops deep
+            return
+        for m in IMPORT_RE.finditer(prose(text)):
+            target = m.group(1)
+            if target.startswith("~/"):
+                not_counted.append(target)
+                continue
+            child = (path.parent / target).resolve()
+            if not is_inside(child, proj.resolve()):
+                not_counted.append(target)
+            else:
+                add(child, entry["file"], hops + 1)
+
+    for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"):
+        add(proj / name, None, 0)
+    for rule in rule_files(proj):
+        head = re.match(r"\A---\r?\n(.*?)\r?\n---", read_text(rule, 200_000), flags=re.S)
+        if not (head and re.search(r"^paths\s*:", head.group(1), flags=re.M)):   # scoped rules load on demand
+            add(rule, None, 0)
+    chars = sum(f["chars"] for f in files)
+    prompts = sorted(a["prompt_chars"] for a in agent_details)
+    median = prompts[len(prompts) // 2] if prompts else 0
+    return {
+        "files": sorted(files, key=lambda f: -f["chars"])[:20],
+        "chars": chars,
+        "approx_tokens": round(chars / 4),              # a rough rule of thumb, not a tokenizer
+        "agent_prompt_chars_median": median,
+        "times_median_agent_prompt": round(chars / median, 1) if median else None,
+        # imports that point outside the project, and files above it or in the user's home, also load
+        "not_counted": sorted(set(not_counted))[:10],
+    }
+
+
+def personal_paths(proj: Path) -> list[dict]:
+    """Home-directory paths in the files a team shares under .claude/ and in CLAUDE.md. Such a path works
+    on one person's machine only; a skill that reads from it silently finds nothing for everyone else."""
+    found: list[dict] = []
+    candidates = [proj / "CLAUDE.md"]
+    claude_dir = proj / ".claude"
+    for dirpath, dirnames, filenames in os.walk(claude_dir) if claude_dir.is_dir() else []:
+        dirnames[:] = sorted(n for n in dirnames if n not in IGNORED_DIRS and n not in ("worktrees", "projects"))
+        candidates += [Path(dirpath) / fn for fn in sorted(filenames)]
+        if len(candidates) > 400:
+            break
+    for p in candidates:
+        if (not p.is_file() or p.suffix.lower() not in SHARED_TEXT_EXTS or ".local." in p.name
+                or p.name == Path(manifest_mod.MANIFEST).name):
+            continue
+        for no, line in enumerate(read_text(p, 200_000).splitlines(), 1):
+            m = next((m for m in HOME_PATH_RE.finditer(line)
+                      if (m.group(1) or m.group(2)).lower() not in NOT_A_PERSON), None)
+            if m:
+                found.append({"file": p.relative_to(proj).as_posix(), "line": no,
+                              "form": "encoded" if m.group(2) else "path", "text": line.strip()[:140]})
+                break
+        if len(found) >= 10:
+            break
+    return found
 
 
 def ci_commands(proj: Path) -> list[str]:
@@ -470,43 +633,77 @@ def detect_language(texts: list[str]) -> dict:
     return {"detected": lang, "confidence": "high" if sure else "low", "hits": dict(hits.most_common())}
 
 
+def language_by_kind(instruction_texts: list[str], team_texts: list[str]) -> dict:
+    """The language of the team's own files, with the instruction files apart. A project may write its
+    agents and skills in one language and CLAUDE.md and the rule files in another, on purpose; counted
+    together that looks like doubt. What the plugin writes follows the agents and skills."""
+    team, instructions = detect_language(team_texts), detect_language(instruction_texts)
+    lead = team if team["detected"] else instructions
+    if not lead["detected"]:
+        lead = detect_language(team_texts + instruction_texts)
+    out = dict(lead)
+    out["by_kind"] = {"agents_and_skills": team, "instructions": instructions}
+    out["split"] = bool(team["detected"] and instructions["detected"] and team["detected"] != instructions["detected"])
+    return out
+
+
 def find_conventions(proj: Path, claude_md: Path, own_files: list[Path]) -> dict:
     """Leads on the conventions a hand-built team follows. Every entry names its source line, so the
     reader can confirm it; none of this is a fact until someone has read that line."""
-    sources = ([claude_md] if claude_md.is_file() else []) + own_files
+    instructions = ([claude_md] if claude_md.is_file() else []) + rule_files(proj)
+    sources = instructions + own_files
     texts = {f: read_text(f, 200_000) for f in sources}
     report_paths: dict[str, dict] = {}
     version_lines: list[dict] = []
     id_hints: dict[tuple, dict] = {}
+    language_rules: list[dict] = []
     schemes: Counter = Counter()
     for f, text in texts.items():
         rel = f.relative_to(proj).as_posix()
+        fenced = False
         for no, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith(("```", "~~~")):
+                fenced = not fenced
             for m in REPORT_PATH_RE.finditer(line):
+                # a path under .claude/ is where a skill edits the team's own files, not where reports go
+                if re.match(r"(\./)?\.claude/", m.group(1)) or "/.claude/" in m.group(1):
+                    continue
                 entry = report_paths.setdefault(m.group(1), {"pattern": m.group(1), "source": f"{rel}:{no}", "files": []})
                 if rel not in entry["files"]:
                     entry["files"].append(rel)
+            if f in instructions and not fenced and len(language_rules) < 5 and LANGUAGE_RULE_RE.search(line):
+                language_rules.append({"source": f"{rel}:{no}", "text": line.strip()[:160]})
             m = VERSION_LINE_RE.match(line)
-            if m and f != claude_md and re.search(r"\d", m.group(2)):
+            if m and f not in instructions and re.search(r"\d", m.group(2)):
                 value = m.group(2)[:80]
                 scheme = "semver" if re.search(r"\d+\.\d+\.\d+", value) else ("X.Y" if re.search(r"\d+\.\d+", value) else "other")
                 schemes[scheme] += 1
                 if len(version_lines) < 20:
                     version_lines.append({"source": f"{rel}:{no}", "text": line.strip()[:120], "scheme": scheme})
-            if f != claude_md:
-                for m in FINDING_ID_RE.finditer(line):
+            if f not in instructions and not fenced:
+                # ids in a code span are placeholders of an example more often than a numbering
+                plain = re.sub(r"`[^`\n]*`", " ", line)
+                for m in FINDING_ID_RE.finditer(plain):
                     prefix = m.group(1)
-                    if prefix not in ("H", "V") and (prefix, rel) not in id_hints and len(id_hints) < 16:
-                        id_hints[(prefix, rel)] = {"id": prefix + "1", "source": f"{rel}:{no}", "text": line.strip()[:120]}
+                    if prefix in ("H", "V") or (prefix, rel) in id_hints:
+                        continue
+                    if re.match(ID_RANGE_AFTER % re.escape(prefix), plain[m.end():]):
+                        continue
+                    # a heading, a table row or a line that counts on ("R1, R2") defines the numbering
+                    label = bool(re.match(r"\s*(#|\|)", plain) or re.search(rf"(?<![\w-]){prefix}2(?![\w-])", plain))
+                    id_hints[(prefix, rel)] = {"id": prefix + "1", "source": f"{rel}:{no}",
+                                               "text": line.strip()[:120], "label": label}
     claude_dir = proj / ".claude"
     changelogs = sorted(
         p.relative_to(proj).as_posix() for p in (claude_dir.rglob("*") if claude_dir.is_dir() else [])
         if p.is_file() and p.name.lower().startswith(("changelog", "changes", "history")))
     markers = sum(1 for f in own_files if "generate-project-agents: agent=" in texts[f])
     return {
-        "language": detect_language(list(texts.values())),
+        "language": language_by_kind([texts[f] for f in instructions], [texts[f] for f in own_files]),
+        # lines in CLAUDE.md or a rule file that name a language: read them, a stated rule beats the count
+        "language_rules": language_rules,
         "report_paths": sorted(report_paths.values(), key=lambda e: -len(e["files"]))[:8],
-        "finding_id_hints": list(id_hints.values()),
+        "finding_id_hints": sorted(id_hints.values(), key=lambda h: not h["label"])[:16],
         "versioning": {
             "scheme": schemes.most_common(1)[0][0] if schemes else None,
             "version_lines": version_lines,
@@ -576,7 +773,7 @@ def claude_details(proj: Path, agents_dir: Path, skills_dir: Path) -> tuple[list
             "effort": fm.get("effort") or None, "max_turns": fm.get("maxTurns") or None,
             "skills": fm.get("skills") or None, "disallowed_tools": fm.get("disallowedTools") or None,
             "description_chars": len(str(fm.get("description") or "")),
-            "prompt_lines": len(body.strip().splitlines()),
+            "prompt_lines": len(body.strip().splitlines()), "prompt_chars": len(body.strip()),
         })
     for p in (sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []):
         fm = parse_frontmatter(read_text(p, 200_000))[0] or {}
@@ -697,14 +894,14 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
             if any(matches(fn) for matches, *_ in MIGRATION_CONFIGS):
                 migration_configs.append(p)
             rel_path = rel_file(rel, fn)
-            if tests_read < 2000 and not rel_path.startswith(".claude/") and TEST_FILE_RE.search(rel_path):
+            is_test = bool(TEST_FILE_RE.search(rel_path))
+            if (tests_read < 2000 and ext in GUARD_EXTS and not rel_path.startswith(".claude/")
+                    and (is_test or GUARD_SCRIPT_RE.search(rel_path))):
                 tests_read += 1
-                for no, line in enumerate(read_text(p, 200_000).splitlines(), 1):
-                    m = GUARD_RE.search(line)
-                    if m:
-                        guard_tests.append({"file": rel_path, "line": no, "guards": m.group(1) or m.group(2),
-                                            "text": line.strip()[:140]})
-                        break
+                lead = guard_lead(rel_path, read_text(p, 200_000))
+                if lead:
+                    lead["in"] = "test" if is_test else "script"
+                    guard_tests.append(lead)
             if fn in ("Dockerfile", "Containerfile") or fn.startswith(("docker-compose", "compose.")):
                 info["containers"].append(rel_file(rel, fn))
             if fn == "Chart.yaml":
@@ -758,6 +955,11 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
     skills_dir = proj / ".claude" / "skills"
     claude_md = proj / "CLAUDE.md"
     agent_details, skill_details, own_files = claude_details(proj, agents_dir, skills_dir)
+    # Guards first, fixtures and mentions after them, and only then the cap: a lead that reads the team
+    # files is never dropped in favour of one that only names them.
+    guard_tests.sort(key=lambda g: GUARD_KINDS.index(g["kind"]))
+    reads = [g for g in guard_tests if g["kind"] == "reads"][:GUARD_READS_CAP]
+    guard_list = reads + [g for g in guard_tests if g["kind"] != "reads"][:max(0, GUARD_CAP - len(reads))]
     info["claude"] = {
         "CLAUDE.md": claude_md.exists(),
         "AGENTS.md": (proj / "AGENTS.md").exists(),
@@ -773,8 +975,15 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         "agent_details": agent_details,
         "skill_details": skill_details,
         # tests that read the agent files, skills or CLAUDE.md: a change to those files can break them
-        "guard_tests": guard_tests[:15],
+        # per lead its `kind`: reads (a guard), writes (a fixture), mention (a comment or a sentence)
+        "guard_tests": guard_list,
+        "guard_tests_total": len(guard_tests),
+        "guard_tests_dropped": len(guard_tests) - len(guard_list),   # above 0: the list is incomplete
         "guard_scripts": [],   # package.json scripts that run such a test or read those files
+        # what loads into every subagent start, against the agents' own prompts
+        "always_loaded": always_loaded(proj, agent_details),
+        # home-directory paths in shared files: they work on one machine only
+        "personal_paths": personal_paths(proj),
         "conventions": find_conventions(proj, claude_md, own_files),
         # report files per agent (count, median length), under the report directory or the project's pattern
         "reports": report_stats(proj, [a["name"] for a in agent_details]),
@@ -791,7 +1000,7 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
             if claude_md.exists():
                 info["package_scripts_not_in_claude_md"] = undocumented_scripts(
                     info["package_scripts"], read_text(claude_md))
-            guard_files = [g["file"] for g in guard_tests]
+            guard_files = [g["file"] for g in guard_tests if g["kind"] == "reads"]
             info["claude"]["guard_scripts"] = [
                 k for k, v in scripts.items()
                 if ".claude" in str(v) or "CLAUDE.md" in str(v) or any(f in str(v) for f in guard_files)][:10]
@@ -871,6 +1080,15 @@ def main() -> int:
             r = scan_project(p, root, skip if p == root else set(), args.max_files, folded.get(p, []))
             r["role"] = "root" if p == root else "sub-project"
             results.append(r)
+
+    # The root never shares a slug with one of its projects: the scan file and the workflow skill are
+    # named after it.
+    taken = {r["slug"] for r in results[1:]}
+    if results[0]["slug"] in taken:
+        results[0]["name"] = root.name
+        results[0]["slug"] = slugify(root.name) or "workspace"
+        if results[0]["slug"] in taken:
+            results[0]["slug"] += "-workspace" if mode == "workspace" else "-root"
 
     out = {"root": str(root), "mode": mode, "mode_reason": reason}
     if mode == "workspace":

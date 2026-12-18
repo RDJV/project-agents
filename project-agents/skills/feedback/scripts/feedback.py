@@ -4,13 +4,14 @@
 Usage:
     python feedback.py new improvement|idea           # write a draft template to the system temp directory
     python feedback.py check DRAFT [--root PROJECT] [--name NAME ...]
-    python feedback.py link DRAFT                     # repository, title, a prefilled issue link, the gh command
+    python feedback.py link DRAFT [DRAFT ...]         # per draft: title, a prefilled issue link, the gh command
 
 Nothing here sends anything. `check` looks for text that identifies the project or a person, because the
 issue will be public: names (from --name, and with --root the project's folder, package and git names),
 e-mail addresses, absolute paths, secrets, links, ticket keys and long quotes. Exit code 1 when something
 must be fixed first. `link` only prints (and saves the body without its title line next to the draft, for
-the gh command): the person posts, or says yes to the command.
+the gh command): the person posts, or says yes to the command. It prints the gh command only when the
+GitHub CLI is installed and signed in on this machine; otherwise it says why not and gives the link alone.
 
 The draft is a Markdown file: the first line is `# <title>`, and a line `Kind: improvement` or `Kind: idea`
 decides the title prefix. Drafts live in the system temp directory, never in the project.
@@ -22,6 +23,7 @@ import datetime as _dt
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -115,6 +117,56 @@ def git(root: Path, *args: str) -> str:
         return ""
 
 
+def gh_state() -> str:
+    """`ready`, `not signed in` or `missing`: whether a `gh issue create` command would work here."""
+    gh = shutil.which("gh")
+    if not gh:
+        return "missing"
+    try:
+        status = subprocess.run([gh, "auth", "status"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return "not signed in"
+    return "ready" if status.returncode == 0 else "not signed in"
+
+
+def link(drafts: list[str], repo: str) -> int:
+    texts = []
+    for name in drafts:
+        draft = Path(os.path.expanduser(name.strip("'\"")))
+        try:
+            texts.append((draft, draft.read_text(encoding="utf-8")))
+        except OSError as exc:
+            print(f"error: can't read the draft: {exc}")
+            return 1
+    state = gh_state()
+    print(f"Repository: https://github.com/{repo}")
+    print({"ready": "GitHub CLI: installed and signed in; the command below would work.",
+           "not signed in": "GitHub CLI: installed but not signed in, so don't offer to run it. Use the link; "
+                            "`gh auth login` signs in.",
+           "missing": "GitHub CLI: not installed, so don't offer to run it. Use the link; "
+                      "https://cli.github.com has the installer."}[state])
+    for number, (draft, text) in enumerate(texts, 1):
+        title, body = title_and_body(text)
+        query = urllib.parse.urlencode({"title": title, "body": body})
+        if len(texts) > 1:
+            print(f"\nDraft {number} of {len(texts)}: {draft.name}")
+        print(f"Title: {title}")
+        if len(query) < 7000:
+            print(f"Prefilled issue (opens in the browser; nothing is posted until the person submits it):\n"
+                  f"  https://github.com/{repo}/issues/new?{query}")
+        else:
+            print("The text is too long for a prefilled link; "
+                  + ("use the command below, or " if state == "ready" else "")
+                  + f"paste the text into\n  https://github.com/{repo}/issues/new")
+        if state == "ready":
+            body_file = draft.with_name(draft.stem + ".body.md")
+            body_file.write_text(body, encoding="utf-8")
+            safe_title = title.replace('"', "'")
+            print(f"Command (posts publicly under the person's own GitHub account; run only after their yes):\n"
+                  f'  gh issue create --repo {repo} --title "{safe_title}" --body-file "{body_file.resolve().as_posix()}"')
+    return 0
+
+
 def project_names(root: Path) -> set[str]:
     """Names that would identify the project or its people: folder, package, git remote, git user."""
     names = {root.name}
@@ -200,30 +252,15 @@ def main(argv: list[str]) -> int:
         print(f"Draft: {draft.resolve().as_posix()}")
         print(f"It goes to https://github.com/{repo}/issues only after the user approved the exact text.")
         return 0
-    if len(argv) >= 2 and argv[0] in ("check", "link"):
+    if len(argv) >= 2 and argv[0] == "link":
+        return link(argv[1:], repo)
+    if len(argv) >= 2 and argv[0] == "check":
         draft = Path(os.path.expanduser(argv[1].strip("'\"")))
         try:
             text = draft.read_text(encoding="utf-8")
         except OSError as exc:
             print(f"error: can't read the draft: {exc}")
             return 1
-        if argv[0] == "link":
-            title, body = title_and_body(text)
-            query = urllib.parse.urlencode({"title": title, "body": body})
-            print(f"Repository: https://github.com/{repo}")
-            print(f"Title: {title}")
-            if len(query) < 7000:
-                print(f"Prefilled issue (opens in the browser; nothing is posted until the person submits it):\n"
-                      f"  https://github.com/{repo}/issues/new?{query}")
-            else:
-                print("The text is too long for a prefilled link; use the command below, or paste the text into\n"
-                      f"  https://github.com/{repo}/issues/new")
-            body_file = draft.with_name(draft.stem + ".body.md")
-            body_file.write_text(body, encoding="utf-8")
-            safe_title = title.replace('"', "'")
-            print(f"Command (posts publicly under the person's own GitHub account; run only after their yes):\n"
-                  f'  gh issue create --repo {repo} --title "{safe_title}" --body-file "{body_file.resolve().as_posix()}"')
-            return 0
         names: set[str] = set()
         rest = argv[2:]
         while rest:

@@ -1,10 +1,9 @@
 ---
 name: improve-agents
 description: >-
-  Bring an existing project agent team (.claude/agents, CLAUDE.md block, generated workflow skill) up to date after
-  the project-agents plugin was updated, and audit it for token cost, model and effort choice and trigger quality.
-  Proposes changes as a diff. Use when the user updated the plugin and wants the improvements in their existing
-  agents and skills, or asks to improve, tune, audit or optimize their agents.
+  Brings a project's existing agent team up to date after the project-agents plugin was updated, and audits it for
+  token cost, model choice and triggers. Proposes changes as a diff. Use when the user updated the plugin, or asks to
+  improve, tune, audit or optimize their agents.
 ---
 
 # Improve agents
@@ -30,7 +29,7 @@ This skill has no scripts of its own. It uses the scripts and references of the 
 - Templates: `agent-catalog.md`, `agent-file-format.md`, `agent-contracts.md`, `claude-md-block.md` and `orchestrator-skill-template.md` in `${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/references/`.
 - Changelog: `${CLAUDE_PLUGIN_ROOT}/CHANGELOG.md`; `manifest.py changed` prints its path.
 
-Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task to the plugin's helper, `project-agents:agent-team-builder` (pinned to `claude-opus-5-5` at medium effort). Give it the project root, the skill directory of `generate-project-agents`, the report directory or `Report path:`, the `Language:`, a `Subject:` (project name plus `improve`) and `Date:`, the `Team state:`, and the usage data from step 1.5. It returns the findings and writes an edits file; it changes no project file. You, the main session, keep everything that involves the user: the usage question, the proposal, the approval and step 5. If the helper can't be started, do steps 1 to 3 yourself.
+Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task to the plugin's helper, `project-agents:agent-team-builder` (pinned to `claude-opus-5-5` at medium effort). Give it the project root, the skill directory of `generate-project-agents`, the report directory or `Report path:`, the `Language:`, a `Subject:` (project name plus `improve`) and `Date:`, the `Team state:`, and the usage data from step 1.5. It returns the findings and writes an edits file; it changes no project file. You, the main session, keep everything that involves the user: the usage question, the proposal, the approval and step 5. If the helper can't be started, do steps 1 to 3 yourself. When the user asked for a cheaper model for this run, or the manifest check has `settings.helper_model`, pass it as the `model` of the delegation; "The helper's model" in the `generate-project-agents` skill has the rule and what it trades.
 
 ## Step 1: Collect
 
@@ -51,7 +50,7 @@ Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task t
    | `unmanaged`, `adopted` | A hand-built team: no template of this plugin applies to it, so skip step 2. Step 3 still runs; its findings are reported, and applied only when the user asks, in the project's own version scheme |
 
 2. For each agent record: name, version, `model`, `effort`, `tools` / `disallowedTools`, `skills`, `maxTurns`, description length (characters), system prompt length (lines), and its trigger wording. The scan has these per agent under `claude.agent_details` (`version`, `model`, `effort`, `tools`, `disallowed_tools`, `skills`, `max_turns`, `description_chars`, `prompt_lines`); read the description itself in the agent file.
-3. Measure each CLAUDE.md in lines, and the size of the plugin's managed block inside it (`claude.claude_md_lines`, `claude.managed_block_lines`).
+3. Measure each CLAUDE.md in lines, and the size of the plugin's managed block inside it (`claude.claude_md_lines`, `claude.managed_block_lines`). Take from `claude.always_loaded` what loads into every subagent start: CLAUDE.md, the rule files without `paths` and their imports, in characters, and how many times the median agent prompt that is.
 4. Count report files under `<report dir>/<agent>/` and their typical length (`claude.reports`: count and median lines per agent of the team; an agent that has written no report is not listed). `<report dir>` is `settings.report_dir`, `docs/agents` by default; a project with a `settings.report_pattern` keeps its reports where that pattern says.
 5. Ask the user once for real usage, and continue without it if they skip:
    - the attribution and recommendation rows from `/usage`, last 7 days (press `w` in `/usage`; the rows exist on subscription plans, so a user on API billing has none)
@@ -116,6 +115,8 @@ Flag each finding as **high**, **medium** or **low** by expected saving.
 - `skills:` preload: the full skill content is injected at agent start. Keep only when the agent needs it on every run. High when the skill is large.
 - `tools` omitted on an agent that needs no connected tools: it inherits everything. List the tools it needs. Keep `tools` omitted only for agents that use MCP tools (issue tracker, error tracker). Medium.
 - CLAUDE.md over 200 lines, or workflow detail in CLAUDE.md that belongs in a skill: it loads for the main session and for every agent. High. What is outside the managed block is the user's text: name what could move, and move it only when asked.
+- Instruction load per subagent start (`claude.always_loaded`): every agent starts with CLAUDE.md, the rule files without `paths` and what they import, next to its own prompt. When that is more than twice the median agent prompt (`times_median_agent_prompt` above 2), report it with the scan's numbers: characters per start, the factor, the largest files, and the number of agents a typical run of the workflow starts. A rule file that concerns part of the codebase gets `paths`; a section only one agent needs moves to that agent or a skill. High when a run starts three agents or more. The user's text: name what could move, and move it only when asked.
+- A saving is a count, not an impression: state the characters before and after of the text concerned, or write `estimate:` with its basis.
 - Conventions repeated in agent prompts that CLAUDE.md already states. Low.
 
 **How often agents run**

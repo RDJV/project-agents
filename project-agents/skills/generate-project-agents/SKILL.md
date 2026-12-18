@@ -1,6 +1,9 @@
 ---
 name: generate-project-agents
-description: Analyzes a repository, folder or multi-repo workspace and sets up a tailored team of Claude Code subagents in .claude/agents/ (planner, reviewer, test writer, security/dependency checker and whatever else the codebase calls for), each with its own tools and model, then updates CLAUDE.md so Claude knows when to delegate to them, and generates a project-specific orchestrator skill that runs the plan phase and coordinates the agents. Use this whenever the user wants to create, generate, set up, refresh or tune subagents or an "agent team" for a project, asks which agents a repo should have, wants CLAUDE.md to know about its agents, or wants an automatic plan-then-implement workflow with agents, even if they don't say "subagent". Also use it to audit, review or adopt an agent team the project already has; on a hand-built team it asks first and can run a read-only audit that writes only a report.
+description: >-
+  Sets up a team of Claude Code subagents tailored to this project in .claude/agents/, wires it into CLAUDE.md
+  and generates a workflow skill. Use when the user wants to create, set up, refresh or tune agents or an agent
+  team for a project, or to audit or adopt a team it already has.
 ---
 
 # Generate project agents
@@ -9,7 +12,9 @@ Set up a small, well-scoped team of Claude Code subagents for the project in the
 
 The output lives in the project and is meant to be committed, so the whole team benefits.
 
-**Language.** Reports and the project-specific text of agents are written in the project's language, which the scan detects from CLAUDE.md and the existing agents (`claude.conventions.language`). On `confidence: high` use it; otherwise ask the user once. The lines that scripts and the workflow read (return lines such as `Status:`, the fixed blocks, section headings of generated agents, ids, commands) stay in English in every language; `references/existing-team.md` has the rule and a translation table for report headings.
+**When this skill applies.** The user wants to create, generate, set up, refresh or tune subagents or an "agent team" for a project, asks which agents a repo should have, wants CLAUDE.md to know about its agents, or wants an automatic plan-then-implement workflow with agents, even when they never say "subagent". It also applies to a team the project already has: to audit, review or adopt it. On a hand-built team the skill asks first and can run a read-only audit that writes only a report. Bringing a generated team up to a newer plugin version is the `improve-agents` skill's job.
+
+**Language.** Reports and the project-specific text of agents are written in the project's language, which the scan detects from CLAUDE.md and the existing agents (`claude.conventions.language`). On `confidence: high` use it; otherwise ask the user once. A project that writes its agents in one language and CLAUDE.md in another is reported as such (`language.split`), and each text follows the file it lands in. The lines that scripts and the workflow read (return lines such as `Status:`, the fixed blocks, section headings of generated agents, ids, commands) stay in English in every language; `references/existing-team.md` has the rule and a translation table for report headings.
 
 **A project that already has a team** is not a greenfield run. When agents exist that this skill did not write, step 2 stops and asks what the user wants before anything is proposed; see "Using this on a project that already has a team".
 
@@ -41,6 +46,8 @@ The scripts accept paths in any shell style (`C:\dir`, `C:/dir`, Git Bash `/c/di
 ## The helper agent
 
 This plugin ships a helper, `project-agents:agent-team-builder` (`agents/agent-team-builder.md` in the plugin), pinned to `claude-opus-5-5` at medium effort. It does the analysis and the writing, so the quality of the generated team doesn't depend on which model the session happens to run, and the reading stays out of the main context. You, the main session, keep everything that involves the user: questions, the proposal, approval, recording decisions.
+
+**The helper's model.** `analyze` and `build` always run on the helper's own model: they decide and write the team. For the read-and-report tasks (`audit`, `edits`, `improve`) the user can choose a cheaper one, and you pass it as the `model` of the delegation, which takes precedence over the helper's file. Take it from, in this order: what the user asked for in this session ("run the audit on sonnet"), then `settings.helper_model` in the manifest check. Without either, pass no model. The setting is stored with `manifest.py setting . helper_model=sonnet` (`opus`, `sonnet`, `haiku` or `fable`: a delegation takes an alias, not a full model id), lives in the project's manifest and so survives a plugin update. An audit-only run writes no manifest: there the choice comes from the user's words, and nothing is stored. When you pass a cheaper model, say once what it trades: a lower cost per run, and an audit that may miss findings or weigh them less well; `edits` is the more mechanical task and loses least. Never edit the helper's file in the plugin cache: an update overwrites it. When `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set, Claude Code ignores both the helper's model and the one you pass; tell the user when they ask for a model.
 
 The helper is available whenever the plugin is enabled; there is nothing to install. Delegate to it by its scoped name, `project-agents:agent-team-builder`. If it can't be started (the skill is used without the plugin, or outside Claude Code), do all the work yourself; everything below still applies.
 
@@ -86,7 +93,7 @@ Read the scan from the command output; don't save it in the project. If the outp
 
 The scan reports the mode (`single`, `monorepo` or `workspace`) and, per project:
 
-- `name`, `slug`: the name the project gives itself in its manifest (workspace root: the `.code-workspace` file name), falling back to the folder name. Use `slug` of the root entry as `<project-slug>`.
+- `name`, `slug`: the name the project gives itself in its manifest (workspace root: the `.code-workspace` file that is not named after one of its folders), falling back to the folder name. The root never shares a slug with one of its projects. Use `slug` of the root entry as `<project-slug>`.
 - `languages`, `modules`, `manifests`, `signals` (framework, test, lint, migrations, data, api, security, errors, performance), `package_manager` (JavaScript only) and `python_tool`.
 - `ci_commands`: the commands the CI files run. `package_scripts`: the scripts in package.json. `commands_guess`: a guess from the tooling.
 - `ci`, `containers`, `api_specs`, `docs`, `readme`, `issue_tracker_hints` (lines from README/CLAUDE.md that mention a tracker).
@@ -96,8 +103,10 @@ The scan reports the mode (`single`, `monorepo` or `workspace`) and, per project
   - `team_state`: `none`, `unmanaged`, `adopted`, `generated` or `mixed` (the manifest check reports the same value);
   - `agent_details` and `skill_details`: per existing agent and skill its description, model, tools and whether this skill generated it; per agent also effort, turn limit, preloaded skills, version, description length and prompt length;
   - `claude_md_lines` and `managed_block_lines`: the size of CLAUDE.md and of this skill's block in it; `reports`: per agent the number of report files and their median length;
-  - `guard_tests` and `guard_scripts`: tests and scripts that read the agent files, the skills or CLAUDE.md. They are constraints: a change to those files must keep them passing;
-  - `conventions`: leads on the project's own rules, each with its source line: `language`, `report_paths`, `finding_id_hints`, `versioning` (scheme, version lines, changelog files).
+  - `guard_tests` and `guard_scripts`: tests and scripts that name the agent files, the skills or CLAUDE.md, each with a `kind`: `reads` (a guard), `writes` (a fixture) or `mention`. The `reads` leads come first and are constraints: a change to those files must keep them passing. `guard_tests_dropped` above 0 means the list of the others was cut;
+  - `always_loaded`: the files that load into every subagent start (CLAUDE.md, rule files without `paths`, their imports), their size, and how that compares with the median agent prompt;
+  - `personal_paths`: home-directory paths in CLAUDE.md and the shared files under `.claude/`, which work on one machine only;
+  - `conventions`: leads on the project's own rules, each with its source line: `language` (with `by_kind` and `split`), `language_rules`, `report_paths`, `finding_id_hints`, `versioning` (scheme, version lines, changelog files).
 
 **Which command to trust.** A command in `ci_commands` or `package_scripts` is confirmed: the project itself runs it. A command that appears only in `commands_guess` is a guess; when you use one, mark it `(unverified)`. Don't run builds or test suites to confirm commands; that can be slow, need services, or have side effects. Prefer the CI form when the two differ (CI runs `./mvnw verify`, the guess says `./mvnw test`: use the CI one for the full check and mention the quicker one as such).
 
@@ -242,7 +251,7 @@ Step 2 asks the standard question when `team_state` is `unmanaged`. The full rul
 1. Confirm the conventions. Read the lines the scan's leads name (`claude.conventions`, `claude.guard_tests`): the language, the report path pattern, the finding ids, the version scheme and changelog, and any test that guards the agent files. Ask the user only about what the files leave open.
 2. Choose the report path by the project's pattern when it has one (agent segment `team-audit`), else `docs/agents/agent-team-builder/`. Tell the user where the report will go.
 3. Delegate `audit` to the helper with `Team state:`, `Language:`, `Report path:` (or the report directory), `Conventions:`, `Subject:` and `Date:`. The helper works by the fixed constraints: it writes its report and nothing else (nothing under `.claude/`, nothing in CLAUDE.md, no manifest), it runs no builds or tests, and differences from the generator contract are not findings.
-4. Show the user the summary, the verdict per file and the open decisions. Findings carry ids `A1` … `An`, a severity, and evidence as `path:line`; findings that can be applied directly are listed apart from findings that need a decision.
+4. Show the user the summary and the verdict per file, then ask the open decisions. Findings carry ids `A1` … `An`, a severity, and evidence as `path:line`; findings that can be applied directly are listed apart from findings that need a decision. The helper returns each decision as a question with two to four options, what each changes, and a recommended one: put those to the user as they stand (with `AskUserQuestion` when available), without rewriting them from the finding bodies.
 5. Stop there unless the user wants findings applied. Don't run `manifest.py record`, `adopt` or `setting` in this mode: the acceptance test for "audit only" is that exactly one file was created.
 
 ### Applying findings (optional)
@@ -254,7 +263,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <report>.edits.json --dry-
 python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <report>.edits.json --ids A1,A3,A4
 ```
 
-Show the dry run before applying. A project with its own improvement skill can be handed the edits file instead. Never read each target file and patch it by hand; that is what the edits file and the script are for.
+Show the dry run before applying, including its size lines when a finding was approved for its saving. When a finding requires another one (`requires` in the edits file), the script refuses a selection that leaves the required id out and names it: add that id, or ask the user. A project with its own improvement skill can be handed the edits file instead. Never read each target file and patch it by hand; that is what the edits file and the script are for.
 
 ## Re-running
 
@@ -274,6 +283,7 @@ Treat a later run as a refresh: scan again, compare with the manifest and the ex
 | `team_state` | `none`, `unmanaged`, `adopted`, `generated` or `mixed` | Decides step 2 |
 | `settings.language`, `settings.report_pattern`, `settings.versioning`, `settings.changelog` | The project's confirmed conventions | Keep using them; don't fall back to this skill's defaults |
 | `settings.feedback` | `never`: the user doesn't want to be asked about feedback for the maintainer | Don't offer it |
+| `settings.helper_model` | The model the user chose for the helper's `audit`, `edits` and `improve` tasks | Pass it as the `model` of those delegations; see "The helper's model" |
 | `decisions.rejected` | The user said no earlier | Don't propose it again unless the codebase changed in a way that makes it clearly relevant; then mention it once |
 | `decisions.overrides` | The user changed a setting | Keep using their value |
 

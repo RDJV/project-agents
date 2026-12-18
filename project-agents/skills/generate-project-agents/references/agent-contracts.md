@@ -42,6 +42,8 @@ The bump also updates the version in the agent's report path. `manifest.py recor
 
 **A project with its own version scheme.** When the project already versions its agents its own way (for example a `Version: <name> X.Y` line plus a changelog under `.claude/`), store `manifest.py setting . versioning=project changelog=<path>`. From then on the project's version line and changelog are the record of a change: `record` no longer refuses an unbumped agent, and `bump` is optional (it still moves the marker when you run it, and reminds you of the project's own scheme).
 
+A version line and a changelog only stay in step when something checks them where the edits happen: a test in the project's own suite, which also runs in CI. Three checks turned out to matter, and an audit may name them when a project has the rule but no guard (checklist item d in `existing-team.md`): the file's current version equals the top entry of its changelog section, not merely some entry in it; the entries go down strictly, compared as numbers, so 1.10 is newer than 1.9; and the check has tests of its own with wrong changelogs, so it is known to turn red.
+
 ## Required sections
 
 Every generated agent has these four `##` sections, in this order, after a one- or two-sentence role statement:
