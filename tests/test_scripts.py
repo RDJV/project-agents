@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,8 @@ class ExistingTeamWithoutManifest(TempProject):
         self.assertEqual(versioning["changelogs"], [".claude/CHANGELOG.md"])
         self.assertEqual(versioning["generator_markers"], 0)
         self.assertEqual(len(versioning["version_lines"]), 6)
+        # the version an agent states next to its own name is its version, with or without a marker
+        self.assertEqual({a["version"] for a in self.claude["agent_details"]}, {"1.2"})
 
     def test_finding_id_prefixes_are_given_as_leads(self):
         ids = {h["id"] for h in self.claude["conventions"]["finding_id_hints"]}
@@ -119,7 +122,7 @@ class ExistingTeamWithoutManifest(TempProject):
     def test_guarding_test_is_found(self):
         guards = {g["file"]: g for g in self.claude["guard_tests"]}
         self.assertIn("tests/agents.test.ts", guards)
-        self.assertEqual(guards["tests/agents.test.ts"]["guards"], "agents")
+        self.assertEqual(guards["tests/agents.test.ts"]["guards"], ["agents"])
         self.assertEqual((guards["tests/agents.test.ts"]["kind"], guards["tests/agents.test.ts"]["in"]),
                          ("reads", "test"))
         self.assertNotIn("tests/prijs.test.ts", guards)
@@ -337,6 +340,17 @@ class ApplyEdits(TempProject):
         self.assertIn("A1: would apply", result.stdout)
         self.assertEqual(tree(self.root), before)
 
+    def test_an_edits_file_inside_the_project_gets_a_note(self):
+        result = run("apply_edits.py", self.root, self.edits, "--dry-run")
+        self.assertIn("note: the edits file is inside the project (audit.edits.json)", result.stdout)
+        with tempfile.TemporaryDirectory() as elsewhere:
+            outside = Path(elsewhere) / "audit.edits.json"
+            outside.write_bytes(self.edits.read_bytes())
+            result = run("apply_edits.py", self.root, outside, "--ids", "A1")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn("note:", result.stdout)
+        self.assertIn("pnpm lint", self.agent.read_text(encoding="utf-8"))
+
     def test_apply_by_finding_id(self):
         result = run("apply_edits.py", self.root, self.edits, "--ids", "A1")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -464,6 +478,11 @@ class PathStyles(unittest.TestCase):
         self.assertIn("; ", commands["powershell_chain"])
         self.assertIn(" && ", commands["bash_chain"])
         self.assertNotIn("\\", commands["scan"])
+
+    def test_the_folder_for_edits_files_is_outside_any_project(self):
+        folder = _paths.command_lines(REPO)["edits_dir"]
+        self.assertEqual(folder, (Path(tempfile.gettempdir()) / "project-agents").resolve().as_posix())
+        self.assertIn(folder, run("scan_project.py", REPO, "--commands").stdout)
 
     def test_scan_out_auto_prints_the_file_it_wrote(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -757,6 +776,55 @@ class CostWarnings(TempProject):
         self.assertIn("keep it to about 300", result.stdout)
         self.assertIn("'skills' injects the full skill text", result.stdout)
 
+    ROLE_SKILLS_STEP = ("1. Your project rules are preloaded as skills (`team-base`); follow them before anything "
+                        "else, they\n   override your defaults. Don't read CLAUDE.md in the project root: it imports "
+                        "that same text.")
+
+    def role_skills_agent(self, frontmatter: str = "omitClaudeMd: true\nskills: team-base") -> str:
+        text = fixtures.current_agent(frontmatter=frontmatter)
+        first = "1. Read CLAUDE.md in the project root before anything else; its conventions override your defaults."
+        self.assertIn(first, text)
+        return text.replace(first, self.ROLE_SKILLS_STEP)
+
+    def rule_skill(self, extra: str = "") -> None:
+        fixtures.write(self.root, ".claude/skills/team-base/SKILL.md",
+                       f"---\nname: team-base\ndescription: Preloaded by agents; not for the main session.\n{extra}"
+                       "---\n\n# Rules\n\nStay in your own files.\n")
+
+    def test_role_skills_with_omit_claude_md_is_a_deliberate_pattern(self):
+        self.rule_skill()
+        result = self.validate(self.role_skills_agent())
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("warning", result.stdout)
+
+    def test_omit_claude_md_needs_skills_that_can_be_preloaded(self):
+        self.rule_skill("disable-model-invocation: true\n")
+        result = self.validate(self.role_skills_agent())
+        self.assertIn("sets disable-model-invocation, so Claude Code can't preload it", result.stdout)
+        result = self.validate(self.role_skills_agent("omitClaudeMd: true\nskills: team-base, team-git"))
+        self.assertIn("preloaded skill 'team-git' is not in .claude/skills/", result.stdout)
+        result = self.validate(self.role_skills_agent("omitClaudeMd: true"))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("omitClaudeMd without 'skills'", result.stdout)
+
+    def test_the_first_step_follows_omit_claude_md(self):
+        self.rule_skill()
+        result = self.validate(fixtures.current_agent(frontmatter="omitClaudeMd: true\nskills: team-base"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("must name the preloaded rule skills", result.stdout)
+        result = self.validate(self.role_skills_agent(frontmatter=""))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("must be reading CLAUDE.md", result.stdout)
+
+    def test_role_skills_are_a_decision_the_validator_holds_the_agent_to(self):
+        self.rule_skill()
+        self.assertEqual(run("manifest.py", "decide", self.root, "override", "code-reviewer", "omitClaudeMd=true",
+                             "skills=team-base").returncode, 0)
+        self.assertEqual(self.validate(self.role_skills_agent()).returncode, 0)
+        result = self.validate(fixtures.current_agent())
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("user set omitClaudeMd=true", result.stdout)
+
     def test_turn_limit_must_be_a_number(self):
         result = self.validate(fixtures.current_agent(max_turns="many"))
         self.assertEqual(result.returncode, 1)
@@ -1037,6 +1105,181 @@ class WorkspaceConventions(TempProject):
         self.assertEqual(loaded["times_median_agent_prompt"], round(loaded["chars"] / prompts[len(prompts) // 2], 1))
 
 
+class SubmoduleWorkspace(TempProject):
+    """Feedback from the field: a root that holds a dozen repositories as git submodules, with a hand-built
+    team whose agents state their version next to their own name."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / ".git").mkdir()
+        for repo in ("app", "e2e", "packages/betalen", "packages/klanten"):
+            fixtures.write(self.root, f"{repo}/package.json", json.dumps({"name": repo.split("/")[-1]}))
+            (self.root / repo / ".git").write_text("gitdir: ../.git/modules/x\n", encoding="utf-8")
+        (self.root / "oud").mkdir()                                   # declared, never initialised
+        fixtures.write(self.root, ".gitmodules", "".join(
+            f'[submodule "{name}"]\n\tpath = {name}\n\turl = ../{name}.git\n'
+            for name in ("app", "e2e", "packages/betalen", "packages/klanten", "oud")))
+        fixtures.write(self.root, "winkel.code-workspace",
+                       json.dumps({"folders": [{"path": "."}, {"path": "app"}, {"path": "packages"}]}))
+        fixtures.write(self.root, "CLAUDE.md", "# Workspace\n\n" + WorkspaceConventions.ENGLISH * 2)
+        dutch = ("Je doet alleen het werk dat bij deze rol hoort en je wijzigt geen bestanden die niet van jou "
+                 "zijn. Meld ook wat je niet hebt kunnen nakijken, en raad niet als er informatie ontbreekt.\n")
+        for name, version in (("bouwer", "1.4.0"), ("reviewer", "2.0.1")):
+            fixtures.write(self.root, f".claude/agents/{name}.md",
+                           f"---\nname: {name}\ndescription: >-\n  Gebruik deze agent voor het werk van de {name}.\n"
+                           f"model: sonnet\n---\n\nBegin je uitvoer altijd met de regel `{name} {version}`.\n\n"
+                           + dutch * 4 + "\nDe regels voor commits staan in de sectie Git van CLAUDE.md.\n")
+        fixtures.write(self.root, ".claude/skills/rapport/SKILL.md",
+                       "---\nname: rapport\ndescription: >-\n  Schrijft het eindrapport van een taak.\n---\n\n"
+                       "Versie: rapport 1.1\n\n" + dutch * 3 +
+                       "\nSchrijf het rapport naar `${TMPDIR:-/tmp}/rapport-<datum>-<onderwerp>.md`.\n\n"
+                       "Agents en skills zijn in het Nederlands geschreven, CLAUDE.md en de regels in het Engels.\n")
+        fixtures.write(self.root, ".claude/skills/intern/SKILL.md",
+                       "---\nname: intern\ndescription: >-\n  Alleen met de hand te starten.\n"
+                       "disable-model-invocation: true\n---\n\n" + dutch)
+        fixtures.write(self.root, "scripts/check-versies.mjs",
+                       'import { readdirSync } from "node:fs";\n'
+                       'for (const f of readdirSync(".claude/agents")) check(f);\n'
+                       'for (const f of readdirSync(".claude/skills")) check(f);\n')
+        self.result = scan(self.root)
+        self.claude = self.result["projects"][0]["claude"]
+
+    def test_submodules_are_projects_whether_a_workspace_file_lists_them_or_not(self):
+        self.assertEqual(self.result["mode"], "workspace")
+        self.assertEqual([p["path"] for p in self.result["projects"]],
+                         [".", "app", "e2e", "packages/betalen", "packages/klanten"])
+        self.assertIn(".gitmodules adds 3 submodule(s)", self.result["mode_reason"])
+        workspace = self.result["workspace"]
+        self.assertEqual(workspace["submodules_not_in_code_workspace"], ["e2e", "packages/betalen", "packages/klanten"])
+        self.assertEqual(workspace["submodules_not_initialised"], ["oud"])
+        self.assertEqual(len(workspace["submodules"]), 5)
+
+    def test_a_listed_folder_with_a_manifest_stays_next_to_its_submodules(self):
+        fixtures.write(self.root, "packages/package.json", json.dumps({"name": "packages", "private": True}))
+        projects = {p["path"]: p for p in scan(self.root)["projects"]}
+        self.assertIn("packages", projects)
+        self.assertIn("packages/betalen", projects)
+        self.assertEqual(projects["packages"]["manifests"], ["package.json"])
+
+    def test_without_a_workspace_file_gitmodules_is_enough(self):
+        (self.root / "winkel.code-workspace").unlink()
+        result = scan(self.root)
+        self.assertEqual(result["mode"], "workspace")
+        self.assertEqual({p["path"] for p in result["projects"]},
+                         {".", "app", "e2e", "packages/betalen", "packages/klanten"})
+        self.assertEqual(result["workspace"]["submodules_not_in_code_workspace"], [])
+
+    def test_a_version_next_to_the_agents_name_is_its_version_line(self):
+        agents = {a["name"]: a for a in self.claude["agent_details"]}
+        self.assertEqual((agents["bouwer"]["version"], agents["reviewer"]["version"]), ("1.4.0", "2.0.1"))
+        versioning = self.claude["conventions"]["versioning"]
+        sources = {v["source"]: v for v in versioning["version_lines"]}
+        self.assertEqual(set(sources), {".claude/agents/bouwer.md:8", ".claude/agents/reviewer.md:8",
+                                        ".claude/skills/rapport/SKILL.md:7"})
+        self.assertIn("`bouwer 1.4.0`", sources[".claude/agents/bouwer.md:8"]["text"])
+        self.assertEqual(versioning["scheme"], "semver")
+
+    def test_a_version_elsewhere_in_the_prompt_is_not_a_version_line(self):
+        fixtures.write(self.root, ".claude/agents/tester.md",
+                       "---\nname: tester\ndescription: x\n---\n\nJe test.\n\nRegel twee.\n\nRegel drie.\n\n"
+                       "Regel vier.\n\nRegel vijf.\n\nGebruik tester 3.2.1 van de testbibliotheek.\n")
+        agents = {a["name"]: a for a in scan(self.root)["projects"][0]["claude"]["agent_details"]}
+        self.assertIsNone(agents["tester"]["version"])
+
+    def test_shell_parameter_expansion_is_not_cut_into_a_report_path(self):
+        patterns = [e["pattern"] for e in self.claude["conventions"]["report_paths"]]
+        self.assertEqual([p for p in patterns if "}" in p or "tmp" in p], [], patterns)
+        fixtures.write(self.root, ".claude/skills/rapport/SKILL.md",
+                       "---\nname: rapport\ndescription: x\n---\n\nSchrijf naar "
+                       "`${RAPPORTMAP:-docs/rapporten}/<agent>/<datum>-<onderwerp>.md`.\n")
+        patterns = [e["pattern"] for e in scan(self.root)["projects"][0]["claude"]["conventions"]["report_paths"]]
+        self.assertEqual(patterns, ["docs/rapporten/<agent>/<datum>-<onderwerp>.md"])
+
+    def test_a_language_rule_in_a_skill_is_found_when_the_instruction_files_state_none(self):
+        conventions = self.claude["conventions"]
+        self.assertTrue(conventions["language"]["split"])
+        self.assertEqual([r["source"].split(":")[0] for r in conventions["language_rules"]],
+                         [".claude/skills/rapport/SKILL.md"])
+        fixtures.write(self.root, "CLAUDE.md", "# Workspace\n\n" + WorkspaceConventions.ENGLISH * 2
+                       + "\nAgents are written in Dutch.\n")
+        rules = scan(self.root)["projects"][0]["claude"]["conventions"]["language_rules"]
+        self.assertEqual([r["source"].split(":")[0] for r in rules], ["CLAUDE.md"])
+
+    def test_a_guard_lists_every_kind_of_file_it_reads(self):
+        lead = {g["file"]: g for g in self.claude["guard_tests"]}["scripts/check-versies.mjs"]
+        self.assertEqual((lead["kind"], lead["guards"], lead["line"]), ("reads", ["agents", "skills"], 2))
+
+    def test_descriptions_that_load_into_every_main_session_are_counted(self):
+        loaded = self.claude["descriptions"]
+        agents, skills = self.claude["agent_details"], {s["name"]: s for s in self.claude["skill_details"]}
+        self.assertEqual(loaded["agents"], {"count": 2, "chars": sum(a["description_chars"] for a in agents)})
+        self.assertEqual(loaded["skills"], {"count": 1, "chars": skills["rapport"]["description_chars"],
+                                            "not_in_context": 1})
+        self.assertFalse(skills["intern"]["model_invocable"])
+        self.assertEqual(loaded["chars"], loaded["agents"]["chars"] + loaded["skills"]["chars"])
+
+    def test_role_skills_show_up_in_what_each_agent_starts_with(self):
+        always = self.claude["always_loaded"]["chars"]
+        self.assertEqual({a["start_chars"] for a in self.claude["agent_details"]}, {always})
+        rules = "# Regels voor agents\n\n" + "Blijf binnen je eigen bestanden.\n" * 20
+        skill = fixtures.write(self.root, ".claude/skills/winkel-rules-base/SKILL.md",
+                               "---\nname: winkel-rules-base\ndescription: Preloaded by agents.\n---\n\n" + rules)
+        claude_md = self.root / "CLAUDE.md"
+        claude_md.write_text(claude_md.read_text(encoding="utf-8") + "\n@.claude/skills/winkel-rules-base/SKILL.md\n",
+                             encoding="utf-8")
+        agent = self.root / ".claude/agents/reviewer.md"
+        agent.write_text(agent.read_text(encoding="utf-8").replace(
+            "model: sonnet\n", "model: sonnet\nomitClaudeMd: true\nskills:\n  - winkel-rules-base\n"), encoding="utf-8")
+        claude = scan(self.root)["projects"][0]["claude"]
+        size = len(skill.read_text(encoding="utf-8"))
+        # the main session still loads the moved text, through the import
+        self.assertEqual(claude["always_loaded"]["chars"], len(claude_md.read_text(encoding="utf-8")) + size)
+        agents = {a["name"]: a for a in claude["agent_details"]}
+        self.assertEqual((agents["reviewer"]["omit_claude_md"], agents["reviewer"]["start_chars"]), (True, size))
+        self.assertEqual(agents["bouwer"]["start_chars"], claude["always_loaded"]["chars"])
+
+    def test_lines_that_send_an_agent_to_claude_md_are_listed(self):
+        references = self.claude["claude_md_references"]
+        self.assertEqual(references["total"], 3)
+        self.assertEqual({r["source"].split(":")[0] for r in references["lines"]},
+                         {".claude/agents/bouwer.md", ".claude/agents/reviewer.md", ".claude/skills/rapport/SKILL.md"})
+        self.assertTrue(any("sectie Git van CLAUDE.md" in r["text"] for r in references["lines"]))
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed")
+class UntrackedTeamFiles(TempProject):
+    """Feedback from the field: the CLAUDE.md files of seven repositories existed on one machine only."""
+
+    def git(self, *args):
+        done = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_instruction_and_team_files_git_does_not_track_are_reported(self):
+        self.git("init", "-q")
+        fixtures.write(self.root, "package.json", "{}")
+        fixtures.write(self.root, "CLAUDE.md", "# Regels\n")
+        fixtures.write(self.root, "AGENTS.md", "# Agents\n")
+        fixtures.write(self.root, ".gitignore", "AGENTS.md\n")
+        fixtures.write(self.root, ".claude/rules/api.md", "# Api\n")
+        fixtures.write(self.root, ".claude/agents/reviewer.md", "---\nname: reviewer\ndescription: x\n---\n\nx\n")
+        fixtures.write(self.root, ".claude/settings.local.json", "{}")
+        fixtures.write(self.root, "src/index.ts", "export {};\n")
+        self.git("add", ".claude/rules/api.md", "package.json")
+        found = scan(self.root)["projects"][0]["claude"]["untracked_files"]
+        self.assertTrue(found["checked"])
+        self.assertEqual(found["files"], [{"file": "AGENTS.md", "ignored": True},
+                                          {"file": "CLAUDE.md", "ignored": False},
+                                          {"file": ".claude/agents/reviewer.md", "ignored": False}])
+        self.git("add", "CLAUDE.md", ".claude/agents/reviewer.md")
+        found = scan(self.root)["projects"][0]["claude"]["untracked_files"]
+        self.assertEqual((found["total"], [f["file"] for f in found["files"]]), (1, ["AGENTS.md"]))
+
+    def test_outside_a_repository_nothing_is_claimed(self):
+        fixtures.write(self.root, "CLAUDE.md", "# Regels\n")
+        found = scan(self.root)["projects"][0]["claude"]["untracked_files"]
+        self.assertEqual(found, {"checked": False, "files": [], "total": 0})
+
+
 class WorkspaceRootName(TempProject):
     def workspace(self, *workspace_files: str) -> dict:
         for repo in ("api", "web"):
@@ -1066,13 +1309,14 @@ class PluginFiles(unittest.TestCase):
         """They load into every session of every project where the plugin is enabled."""
         from validate_agents import parse_frontmatter
         files = [PLUGIN / "skills" / name / "SKILL.md" for name in ("generate-project-agents", "improve-agents",
-                                                                    "feedback")]
+                                                                    "streamline-agents", "feedback")]
+        self.assertEqual(sorted(f.parent.name for f in files), sorted(p.name for p in (PLUGIN / "skills").iterdir()))
         files.append(PLUGIN / "agents" / "agent-team-builder.md")
         lengths = {f.parent.name + "/" + f.name: len(parse_frontmatter(f.read_text(encoding="utf-8"))[0]["description"])
                    for f in files}
         for name, length in lengths.items():
             self.assertLessEqual(length, 300, name)
-        self.assertLessEqual(sum(lengths.values()), 1200, lengths)
+        self.assertLessEqual(sum(lengths.values()), 1450, lengths)
 
     def test_audit_reference_and_helper_agree_on_the_checklist_and_the_edits_file(self):
         reference = (SCRIPTS.parent / "references" / "existing-team.md").read_text(encoding="utf-8")
@@ -1087,6 +1331,80 @@ class PluginFiles(unittest.TestCase):
             self.assertIn(needle, helper)
         self.assertIn("helper_model", skill)
         self.assertIn('"requires"', (SCRIPTS / "apply_edits.py").read_text(encoding="utf-8"))
+
+    def test_reference_helper_and_skills_agree_on_the_re_audit_and_the_edits_file(self):
+        reference = (SCRIPTS.parent / "references" / "existing-team.md").read_text(encoding="utf-8")
+        helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
+        skill = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
+        improve = (PLUGIN / "skills" / "improve-agents" / "SKILL.md").read_text(encoding="utf-8")
+        for text in (reference, helper, skill):
+            for needle in ("Previous audit:", "Edits path:"):
+                self.assertIn(needle, text)
+        for needle in ("## Re-audit", "## Earlier findings", "| Earlier findings | Eerdere bevindingen |",
+                       "continues after the highest id", "commands.edits_dir"):
+            self.assertIn(needle, reference)
+        self.assertIn("Edits path:", improve)
+        # nothing tells anyone to put the edits file next to a report any more
+        for text in (reference, helper, skill, improve, (REPO / "README.md").read_text(encoding="utf-8")):
+            self.assertNotIn("<report>.edits.json", text)
+            self.assertNotIn("edits file next to", text)
+
+    def test_streamline_skill_names_only_what_exists(self):
+        import re
+        skill = (PLUGIN / "skills" / "streamline-agents" / "SKILL.md").read_text(encoding="utf-8")
+        scripts = set(re.findall(r'<scripts>/(\w+\.py)', skill))
+        self.assertEqual(scripts, {"scan_project.py", "manifest.py", "validate_agents.py", "apply_edits.py"})
+        usage = run("manifest.py").stdout
+        for command in set(re.findall(r'manifest\.py" (\w+)', skill)):
+            self.assertIn(f"manifest.py {command} ", usage, command)
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures.dutch_team(Path(tmp))
+            claude = scan(Path(tmp))["projects"][0]["claude"]
+        for field in set(re.findall(r"`claude\.(\w+)", skill)):
+            self.assertIn(field, claude, field)
+        for field in ("prompt_chars", "start_chars", "omit_claude_md", "skills"):
+            self.assertIn(f"`{field}`", skill)
+            self.assertIn(field, claude["agent_details"][0])
+        helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
+        contracts = (SCRIPTS.parent / "references" / "agent-contracts.md").read_text(encoding="utf-8")
+        generate = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**streamline**", helper)
+        self.assertIn("are preloaded as skills", contracts)
+        self.assertIn("recommend the `streamline-agents` skill", generate)
+        self.assertIn("2.1.271", skill)
+
+    def test_retro_mode_names_only_what_exists_and_the_helper_knows_it(self):
+        import re
+        folder = PLUGIN / "skills" / "improve-agents"
+        retro = (folder / "references" / "retro.md").read_text(encoding="utf-8")
+        skill = (folder / "SKILL.md").read_text(encoding="utf-8")
+        helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
+        self.assertIn("`references/retro.md`", skill)
+        for script in set(re.findall(r'<scripts>/(\w+\.py)', retro)):
+            self.assertTrue((SCRIPTS / script).is_file(), script)
+        usage = run("manifest.py").stdout
+        for command in set(re.findall(r'manifest\.py" (\w+)', retro)):
+            self.assertIn(f"manifest.py {command} ", usage, command)
+        for needle in ("At most **five proposals**", "RP1", "Observations:", "Session reports:", "Edits path:",
+                       "## Earlier changes", "Expected effect:"):
+            self.assertIn(needle, retro)
+        for needle in ("**retro**", "Observations:", "Session reports:", "improve | streamline | retro"):
+            self.assertIn(needle, helper)
+        generate = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("| `retro` |", generate)
+
+    def test_the_role_skills_step_in_the_contract_is_the_one_the_validator_accepts(self):
+        contracts = (SCRIPTS.parent / "references" / "agent-contracts.md").read_text(encoding="utf-8")
+        import re
+        variants = re.findall(r"```\n(1\. Your (?:project|workspace) rules are preloaded.*?)\n```", contracts, flags=re.S)
+        self.assertEqual(len(variants), 2)
+        plain = "1. Read CLAUDE.md in the project root before anything else; its conventions override your defaults."
+        for step in variants:
+            with tempfile.TemporaryDirectory() as tmp:
+                text = fixtures.current_agent(frontmatter="omitClaudeMd: true\nskills: team-base")
+                agent = fixtures.write(Path(tmp), ".claude/agents/code-reviewer.md", text.replace(plain, step))
+                result = run("validate_agents.py", agent)
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_helper_agent_meets_the_contract_and_carries_the_plugin_version(self):
         helper = PLUGIN / "agents" / "agent-team-builder.md"

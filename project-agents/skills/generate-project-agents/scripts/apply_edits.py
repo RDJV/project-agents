@@ -4,7 +4,9 @@
 Usage:
     python apply_edits.py ROOT EDITS_JSON [--ids A1,A3,...] [--dry-run] [--skip-failed]
 
-EDITS_JSON is the edits file the helper's `edits` task writes next to the audit report:
+EDITS_JSON is the edits file the helper's `edits` task writes. It is working material: it belongs in
+the system temp directory (`scan_project.py ROOT --commands` prints the folder), not in the project, and
+the audit report never refers to it. A note follows when the file is inside ROOT.
 
     {
       "audit_report": "docs/team-audit/2026-12-14-team-audit.md",
@@ -249,6 +251,9 @@ def main(argv: list[str]) -> int:
             print(f"  {line}")
     verb = "would change" if dry else ("changed" if write else "left unchanged")
     print(f"\n{len(applied)} of {len(results)} finding(s) can be applied; {changed} file(s) {verb}.")
+    if edits_file.resolve() != root and root in edits_file.resolve().parents:
+        print(f"note: the edits file is inside the project ({edits_file.resolve().relative_to(root).as_posix()}). "
+              "It is working material: delete it once the findings are applied, and don't commit it.")
     return 1 if failed else 0
 
 

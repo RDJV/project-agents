@@ -48,7 +48,7 @@ from claude_md_block import BEGIN, END, problems as block_problems, read as read
 
 MANIFEST = Path(".claude") / "generate-project-agents.json"
 VERSION = 5
-SKILL_VERSION = "1.7.0"   # fallback; the plugin manifest is the source of truth
+SKILL_VERSION = "1.8.0"   # fallback; the plugin manifest is the source of truth
 CHANGELOG = Path(__file__).resolve().parents[3] / "CHANGELOG.md"
 
 
@@ -69,6 +69,8 @@ OVERRIDE_VALUES = {
     "permissionMode": {"default", "acceptEdits", "auto", "dontAsk", "plan"},
     "color": {"red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"},
     "tools": None, "disallowedTools": None, "maxTurns": None,
+    # role skills: the agent starts without CLAUDE.md and preloads the skills that hold its rules
+    "skills": None, "omitClaudeMd": {"true", "false"},
     "report": {"always", "on-findings", "never"},   # report level; lives in the prompt, not in the frontmatter
 }
 SETTING_VALUES = {

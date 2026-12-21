@@ -18,6 +18,10 @@ read-only audit that writes nothing but a report. See "Using this on a project t
 After you update the plugin, the `improve-agents` skill brings a team you generated earlier up to the new version
 and checks what it costs in tokens. See "Upgrading an existing team".
 
+When CLAUDE.md is large, every agent start pays for all of it. The `streamline-agents` skill guides you through
+giving each agent only the rules of its role, while the main session keeps every rule. See "Making agents start
+lighter".
+
 ## Contents
 
 | Path | What |
@@ -25,7 +29,8 @@ and checks what it costs in tokens. See "Upgrading an existing team".
 | `.claude-plugin/marketplace.json` | Makes this repository a plugin marketplace |
 | `project-agents/.claude-plugin/plugin.json` | Plugin manifest; its `version` is the version of the skill |
 | `project-agents/skills/generate-project-agents/` | The skill: `SKILL.md`, `references/`, `scripts/` |
-| `project-agents/skills/improve-agents/` | The skill that upgrades an existing team after a plugin update and audits its token use |
+| `project-agents/skills/improve-agents/` | The skill that upgrades an existing team after a plugin update, audits its token use, and runs a retro on a finished session |
+| `project-agents/skills/streamline-agents/` | The skill that guides you through role skills: each agent starts with only the rules of its role |
 | `project-agents/CHANGELOG.md` | What changed per version, split into "Generated teams" and "Plugin" |
 | `project-agents/skills/feedback/` | The feedback skill: drafts an anonymous report or idea for the maintainer |
 | `project-agents/agents/agent-team-builder.md` | Helper agent (`claude-opus-5-5`, medium effort) that does the analysis, audits and writing |
@@ -74,8 +79,8 @@ To enable it for everyone who works in a project, add this to that project's `.c
 }
 ```
 
-**What the plugin costs when you don't use it.** The names and descriptions of its three skills and its helper agent
-load into every session of every project where the plugin is enabled: together about 1,100 characters. The skills
+**What the plugin costs when you don't use it.** The names and descriptions of its four skills and its helper agent
+load into every session of every project where the plugin is enabled: together about 1,400 characters. The skills
 themselves load only when one runs. After a normal install that is every project on your machine. To have it in one
 project only, install it there with a narrower scope, from a terminal in that project:
 
@@ -101,6 +106,8 @@ Nothing is written to your project before you approved a proposal.
 | `/project-agents:generate-project-agents` (again) | "Refresh the agent team" | Follows changes in your codebase: new roles, stale commands, agents that are no longer needed. Shows only the differences |
 | `/project-agents:generate-project-agents` on a hand-built team | "Audit the agent team of this project" | Asks first: audit only, adopt, add missing roles, or replace. Audit only writes one report and nothing else |
 | `/project-agents:improve-agents` | "Improve the agents of this project" | After a plugin update: brings your team to the new version and checks what it costs in tokens. Shows findings `I1`, `I2` … with a diff |
+| `/project-agents:improve-agents` (retro) | "Run a retro on this session" | After a finished task: what went well and wrong, whether earlier changes worked, and at most five proposed changes to the agents. Works on a hand-built team too |
+| `/project-agents:streamline-agents` | "Make the agents of this project start lighter" | Measures what every agent start loads, and guides you step by step through moving the rules agents need into skills per role. One agent is converted and checked first |
 | `/project-agents:feedback` | "Send feedback about the project-agents plugin" | Drafts an anonymous improvement or idea for the maintainer. Posts nothing until you approved the exact text |
 
 **Follow-ups inside a run**
@@ -110,6 +117,7 @@ Nothing is written to your project before you approved a proposal.
 | "Apply A1, A3 and A4" | Applies the audit findings you name; the others stay as they are. When one of them needs another finding, you are told which |
 | "Run the audit on sonnet" | Runs the helper's audit, edits or improve task on a cheaper model, for this run. See "What the helper costs" |
 | "Apply I2 and I5", "apply all", "none" | Applies the `improve-agents` findings you name and raises the version of each changed agent |
+| "Apply RP1 and RP3" | Applies the retro proposals you name, with one version step per changed file and a record of which proposal caused it |
 | "Use sonnet for the code-reviewer", "drop the docs-writer" | Changes the proposal. The choice is stored, so later runs keep it and don't ask again |
 | "Let the code-reviewer always write a report" | Sets that agent's report level (`always`, `on-findings` or `never`) |
 
@@ -161,7 +169,8 @@ findings, move that one agent a tier up.
 
 **What loads into every session.** Agent descriptions are about 300 characters, the block in `CLAUDE.md` is a routing
 table plus a few lines, and no agent preloads a skill. A `CLAUDE.md` of more than 200 lines gets a warning with what
-could move into a skill.
+could move into a skill. When what every agent start loads is more than twice an agent's own prompt, the run ends
+with a recommendation to use `streamline-agents`.
 
 **How often agents run.** Reviewers run after a completed implementation step with a non-trivial diff, not for typos,
 comments, formatting or docs-only changes. The security checker runs when a dependency manifest or lockfile changes,
@@ -221,6 +230,46 @@ To see which generated files differ from what was written:
 python project-agents/skills/generate-project-agents/scripts/manifest.py changed .
 ```
 
+## Learning from a session: the retro
+
+Agents are written once and then drift, unless something feeds back what happened in real work. After a finished
+task, ask "Run a retro on this session". It is a mode of the `improve-agents` skill and works on any team, also a
+hand-built one.
+
+1. **Collect.** Claude notes what you had to correct or repeat and where the work got stuck, and gathers the
+   reports the agents wrote in this session and earlier retro reports.
+2. **Analyse.** Which findings could an earlier agent have prevented? Which come back? Where does a correction
+   belong: one agent, a skill, `CLAUDE.md` or the project's plan? Which findings were noise?
+3. **Report.** A dated retro report in your project: what went well, what went wrong, each with evidence, and at
+   most five proposals `RP1` … `RP5`. A proposal sharpens or replaces a rule before it adds one, and may remove one.
+4. **Apply.** Only what you approve. Each changed file gets one version step and a record of the proposal behind it.
+
+Because every report names the version of the agent that wrote it and every change names its proposal, a later
+retro can check whether a change worked: the same finding under a newer version shows one that did not.
+
+## Making agents start lighter
+
+Every agent starts with the whole `CLAUDE.md`, the rule files without `paths` and what they import. With a large
+`CLAUDE.md` and a task that starts several agents, that is most of what a task costs. Ask "Make the agents of this
+project start lighter", or run `/project-agents:streamline-agents`. It works on a generated team and on a hand-built
+one.
+
+1. **Measure.** It scans the project and tells you what an agent start loads, and whether a conversion pays. Often a
+   cheaper step is enough: a rule file that gets `paths`, or a section that moves to its one reader. Then it stops.
+2. **Plan.** Each section of `CLAUDE.md` is sorted by who needs it. The rules agents need go into one to three rule
+   skills by role (base, code, git); what only the main session needs stays. You see per agent what it loads now and
+   after, and approve the plan.
+3. **Move.** The sections move word for word, and `CLAUDE.md` imports the rule skills with `@` lines, so the main
+   session loads the same text as before. No agent behaves differently yet.
+4. **One agent first.** One cheap agent gets `omitClaudeMd: true` and its rule skills. One short delegation checks
+   what it really sees.
+5. **The rest**, each with a version step, validated and recorded.
+
+Three things to know. It needs Claude Code 2.1.271 or newer. Each rule skill adds one description line to every
+main session. And an agent without `CLAUDE.md` no longer sees auto-memory either: what it needs from there goes into
+its brief. In one real project this took an agent start from about 33,000 characters to between 7,000 and 16,000,
+depending on the role; your numbers will differ, and the skill shows them before you decide.
+
 ## Using this on a project that already has a team
 
 When the project has agents in `.claude/agents/` that this plugin did not write, the skill stops before proposing
@@ -240,7 +289,8 @@ anything and asks one question:
   agents: the language, where reports go, how findings are numbered, how agents are versioned, and any test that
   guards the agent files. The report is written in your project's language, at your project's report path.
 - It checks nine things: agent text that contradicts CLAUDE.md, commands that no longer match `package.json` or
-  CI, paths that no longer exist (or exist on one person's machine only) and areas no agent covers, rules no tool
+  CI (also in permission rules and hooks), paths that no longer exist, files that exist on one person's machine only
+  (a home-directory path, an instruction file git does not track) and areas no agent covers, rules no tool
   enforces, tool sets versus role, model choice, overlap, consistency between agents, skills and CLAUDE.md, and how
   much instruction text loads into every agent start compared with the agents' own prompts.
 - Findings are numbered `A1`, `A2` … with one of two severities (important, suggestion), and evidence as
@@ -251,13 +301,16 @@ anything and asks one question:
 - It never reports that your agents differ from the generator's format, and it doesn't count a team's size against
   it.
 - It creates exactly one file, the report. Nothing under `.claude/`, nothing in CLAUDE.md, no manifest.
+- A second audit of the same team reads the first report: it says per earlier finding whether it was applied, partly
+  applied, still open or declined, and numbers its new findings after the last earlier id.
 
 **Applying findings.** Say which findings you approve ("apply A1, A3 and A4"). The helper then writes an edits file
-next to the report, with the exact old and new text per finding, and `apply_edits.py` applies them:
+with the exact old and new text per finding, and `apply_edits.py` applies them. The edits file is working material:
+it goes to a folder in your system temp directory, not into the project, and the audit report does not refer to it.
 
 ```bash
-python project-agents/skills/generate-project-agents/scripts/apply_edits.py . <report>.edits.json --dry-run
-python project-agents/skills/generate-project-agents/scripts/apply_edits.py . <report>.edits.json --ids A1,A3,A4
+python project-agents/skills/generate-project-agents/scripts/apply_edits.py . <edits file> --dry-run
+python project-agents/skills/generate-project-agents/scripts/apply_edits.py . <edits file> --ids A1,A3,A4
 ```
 
 A finding is applied only when each of its edits matches exactly once; otherwise nothing is written. A finding that
@@ -293,19 +346,19 @@ prints the commands for your machine, ready to copy into PowerShell or Git Bash.
 ## Scripts
 
 Claude runs these for you; you can also run them yourself to look at a team. All of them only read, except where
-noted. From a clone of this repository (use `python3` on macOS and Linux):
+noted. The scan asks git which instruction files it does not track (`git ls-files`); it runs no other program. From a clone of this repository (use `python3` on macOS and Linux):
 
 | Command | What it does |
 |---|---|
 | `python project-agents/skills/generate-project-agents/scripts/scan_project.py . --out auto` | Scans the project: stack, commands, existing agents and what they cost. Writes the result to a temp file and prints its path |
-| `python …/scripts/scan_project.py . --commands` | Prints the commands below with full paths for your machine, ready for PowerShell or Git Bash |
+| `python …/scripts/scan_project.py . --commands` | Prints the commands below with full paths for your machine, ready for PowerShell or Git Bash, and the temp folder edits files go to |
 | `python …/scripts/manifest.py check .` | What the plugin generated here, what you edited or deleted since, your stored choices, and the plugin version the team matches |
 | `python …/scripts/manifest.py changed .` | Which generated files differ from what the plugin wrote, and whether the team is up to date with the plugin |
 | `python …/scripts/manifest.py setting . feedback=never` | Stores a project setting, here: don't offer to send feedback. **Writes** the manifest. Without `KEY=VALUE` it only shows the settings |
 | `python …/scripts/manifest.py setting . helper_model=sonnet` | Runs the helper's audit, edits and improve tasks on a cheaper model in this project. **Writes** the manifest |
 | `python …/scripts/validate_agents.py .claude/agents --claude-md CLAUDE.md` | Checks the agent files and the table in `CLAUDE.md`: errors, and warnings about cost |
 | `python …/scripts/claude_md_block.py show CLAUDE.md` | Prints the block the plugin manages in `CLAUDE.md` |
-| `python …/scripts/apply_edits.py . <report>.edits.json --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |
+| `python …/scripts/apply_edits.py . <edits file> --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |
 
 ## Releasing a change
 
@@ -333,7 +386,8 @@ clone of this repository, not in projects that have the plugin installed. It nee
 The scripts are covered by the tests in `tests/`, including a hand-built Dutch team without a manifest, language
 detection, a project with its own version scheme, the anonymity check for feedback, a team with a manifest from
 before 1.6, the report levels and the cost warnings of the validator, the kinds of guard leads, a workspace whose
-conventions differ per kind of file, dependencies between findings, and the length of the plugin's own descriptions.
+conventions differ per kind of file, dependencies between findings, the length of the plugin's own descriptions, a
+workspace of git submodules, files git does not track, and agents that get their rules from preloaded skills.
 
 Version 1.4.0 was run on a real project; the existing-team mode of 1.5.0 came out of that run. The audit and the
 apply step of 1.5.0 were tried once on a test project with planted defects, with a stand-in for the helper agent:
@@ -348,6 +402,13 @@ a run with real `/usage` data, and a before-and-after measurement of tokens on a
 
 Version 1.7.0 answers feedback from audits of two real projects with hand-built teams. Its changes to the scripts
 are covered by tests; the changed audit format and the helper's model choice have not yet been run on a real project.
+
+Version 1.8.0 answers feedback from two audits of a workspace with a dozen git submodules and a hand-built team, and
+adds the `streamline-agents` skill, built on what that project did by hand and measured. The scanner changes, the
+temp location of the edits file and the validator's checks on role skills are covered by tests. Not yet run on a
+real project: the re-audit, the retro mode of `improve-agents`, and the `streamline-agents` skill as a whole. What Claude Code does with `omitClaudeMd`
+beyond its documentation (unscoped rule files, auto-memory) comes from that one project; the skill checks it on the
+first agent instead of assuming it.
 
 ## License
 

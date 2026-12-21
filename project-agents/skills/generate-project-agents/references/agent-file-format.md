@@ -21,7 +21,7 @@ color: blue                         # optional; red blue green yellow purple ora
 
 Other supported fields, use only with a reason: `disallowedTools`, `mcpServers`, `hooks`, `memory` (`user` | `project` | `local`), `background`, `isolation: worktree`, `omitClaudeMd`.
 
-`skills` is off by default: it injects the full text of each listed skill every time the agent starts. Use it only when every run of the agent needs that skill, and state the reason in the proposal.
+`skills` is off by default: it injects the full text of each listed skill every time the agent starts. Use it only when every run of the agent needs that skill, and state the reason in the proposal. A skill that sets `disable-model-invocation: true` can't be preloaded.
 
 Notes:
 
@@ -29,7 +29,7 @@ Notes:
 - List `tools`, the minimum the role needs. Listing excludes everything else, including MCP tools, so omit `tools` only for an agent that needs connected tools (issue tracker, error tracker).
 - `maxTurns` stops a read-only agent that got stuck. Claude Code then returns what the agent has so far, marked as partial, and the agent can be resumed.
 - Don't add a `Skill` entry to `tools`; use the `skills` field to preload a skill.
-- Keep `omitClaudeMd` off. The agents rely on CLAUDE.md for project conventions.
+- Keep `omitClaudeMd` off: the agents rely on CLAUDE.md for project conventions. The one exception is the role-skills setup, where the user chose to give agents their rules through preloaded rule skills in place of CLAUDE.md (the `streamline-agents` skill; "Role skills" in `agent-contracts.md`). Then `omitClaudeMd: true` and `skills:` go together, and the first step changes with them. Never set `omitClaudeMd` without `skills:`; the validator warns.
 
 ## Writing the description
 
@@ -83,7 +83,7 @@ effort: high
 maxTurns: 30
 color: purple
 ---
-<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.7.0 -->
+<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.8.0 -->
 
 You are the planner for this workspace. You turn a request into an implementation plan that other agents and the main
 session carry out. You do not write or change code; the only file you create is your report.

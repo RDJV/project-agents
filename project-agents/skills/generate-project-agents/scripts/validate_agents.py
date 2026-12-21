@@ -11,8 +11,8 @@ Usage:
                  .claude/generate-project-agents.json next to the agents directory)
 
 Warnings about what a team costs on every run: no model or effort (the agent inherits the session's), a
-description over 300 characters, a skills preload, a read-only agent without maxTurns, and with
---claude-md a CLAUDE.md over 200 lines.
+description over 300 characters, a skills preload (unless the agent sets omitClaudeMd: its rules then come
+from those skills), a read-only agent without maxTurns, and with --claude-md a CLAUDE.md over 200 lines.
 
 A project with its own report convention stores it as the manifest setting report_pattern; generated
 agents are then checked against that pattern in place of the default report path. Hand-built agents
@@ -125,7 +125,12 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
         errors.append("Output still contains the '<version>' placeholder")
 
     first = re.search(r"^\s*1\.\s+(.*)$", how, flags=re.M)
-    if not first or "CLAUDE.md" not in first.group(1):
+    if omits_claude_md(fm):
+        # role skills: the rules are preloaded, and reading CLAUDE.md would load them a second time
+        if not first or "preloaded" not in first.group(1):
+            errors.append("with omitClaudeMd the first step of 'How to work' must name the preloaded rule skills "
+                          "(the role-skills variant in agent-contracts.md)")
+    elif not first or "CLAUDE.md" not in first.group(1):
         errors.append("the first step of 'How to work' must be reading CLAUDE.md")
     if writes and "Before you report, run" not in how:
         errors.append("a code-changing agent needs the self-check in 'How to work' ('Before you report, run ...')")
@@ -169,6 +174,41 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
     if writes and any(h in name for h in READ_ONLY_HINT):
         warnings.append("this role is meant to be read-only, but it can edit files")
     return errors, warnings
+
+
+def omits_claude_md(fm: dict) -> bool:
+    return str(fm.get("omitClaudeMd") or "").lower() == "true"
+
+
+def preload_problems(path: Path, fm: dict) -> list[str]:
+    """What is wrong with an agent's `skills:` preload and `omitClaudeMd`, as warnings. An agent that
+    starts without CLAUDE.md gets the project's rules from its preloaded skills or not at all."""
+    skills, omits = as_list(fm.get("skills")), omits_claude_md(fm)
+    out: list[str] = []
+    if skills and not omits:
+        out.append("'skills' injects the full skill text on every run of this agent; keep it only when "
+                   "every run needs it")
+    if omits and not skills:
+        out.append("omitClaudeMd without 'skills': the agent starts without the project's rules; preload the "
+                   "skills that hold them, or turn omitClaudeMd off")
+    agents_dir = next((p for p in path.resolve().parents if p.name == "agents"), None)
+    skills_dir = agents_dir.parent / "skills" if agents_dir else None
+    if not (skills_dir and skills_dir.is_dir()):
+        return out
+    for skill in skills:
+        if ":" in skill:
+            continue                              # a plugin's skill: not in this folder
+        file = skills_dir / skill / "SKILL.md"
+        if not file.is_file():
+            if omits:
+                out.append(f"preloaded skill '{skill}' is not in {skills_dir.parent.name}/skills/; with "
+                           "omitClaudeMd the agent's rules have to come from there")
+            continue
+        head = parse_frontmatter(file.read_text(encoding="utf-8", errors="replace"))[0] or {}
+        if str(head.get("disable-model-invocation") or "").lower() == "true":
+            out.append(f"skill '{skill}' sets disable-model-invocation, so Claude Code can't preload it and the "
+                       "agent starts without it")
+    return out
 
 
 def strip_fences(text: str) -> str:
@@ -304,9 +344,7 @@ def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
         warnings.append("no 'model': the agent inherits the session's model, often the most expensive one; set it")
     if not effort:
         warnings.append("no 'effort': the agent inherits the session's effort; set it")
-    if fm.get("skills"):
-        warnings.append("'skills' injects the full skill text on every run of this agent; keep it only when "
-                        "every run needs it")
+    warnings += preload_problems(path, fm)
     mode = fm.get("permissionMode")
     if mode and mode not in PERMISSION_MODES:
         errors.append(f"unknown permissionMode '{mode}'")

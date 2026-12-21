@@ -42,6 +42,8 @@ The bump also updates the version in the agent's report path. `manifest.py recor
 
 **A project with its own version scheme.** When the project already versions its agents its own way (for example a `Version: <name> X.Y` line plus a changelog under `.claude/`), store `manifest.py setting . versioning=project changelog=<path>`. From then on the project's version line and changelog are the record of a change: `record` no longer refuses an unbumped agent, and `bump` is optional (it still moves the marker when you run it, and reminds you of the project's own scheme).
 
+**Every change names its source.** A version step is only useful later when it says why it was made: an audit finding (`A3`), an `improve-agents` finding (`I2`) or a retro proposal with the retro's date (`retro 2026-12-21 RP2`). For a generated team that is the change record under `<report dir>/improve-agents/`; for a project with its own scheme, its changelog entry. Together with the version in every report's first line, this lets a later retro check whether a change worked: a finding that comes back in a report written by the newer version shows one that did not.
+
 A version line and a changelog only stay in step when something checks them where the edits happen: a test in the project's own suite, which also runs in CI. Three checks turned out to matter, and an audit may name them when a project has the rule but no guard (checklist item d in `existing-team.md`): the file's current version equals the top entry of its changelog section, not merely some entry in it; the entries go down strictly, compared as numbers, so 1.10 is newer than 1.9; and the check has tests of its own with wrong changelogs, so it is known to turn red.
 
 ## Required sections
@@ -72,6 +74,29 @@ Workspace:
 ```
 1. Read the CLAUDE.md of each repo you will work in before anything else; its conventions override your defaults.
 ```
+
+**Role skills.** An agent that sets `omitClaudeMd: true` starts without CLAUDE.md and gets the project's rules from
+the rule skills it preloads with `skills:` (the `streamline-agents` skill sets this up; the generator does not, by
+itself). Reading CLAUDE.md would load those rules a second time, so the first step names the skills in its place.
+The validator requires this variant when the field is set, and the plain one when it is not.
+
+Single repo and monorepo:
+
+```
+1. Your project rules are preloaded as skills (`<skill>`, `<skill>`); follow them before anything else, they
+   override your defaults. Don't read CLAUDE.md in the project root: it imports that same text.
+```
+
+Workspace:
+
+```
+1. Your workspace rules are preloaded as skills (`<skill>`, `<skill>`); follow them, and read the CLAUDE.md of each
+   repo you will work in before anything else. Both override your defaults. Don't read the root CLAUDE.md.
+```
+
+Changing an agent to or from role skills is a `minor` bump: the rules it follows stay the same, the way it gets them
+changes. Store it as a decision, so a refresh keeps it:
+`manifest.py decide . override <name> omitClaudeMd=true "skills=<skill>, <skill>"`.
 
 ### Self-check (code-changing agents, second-to-last item of "How to work")
 

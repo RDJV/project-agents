@@ -14,6 +14,7 @@ is not a standard a hand-built team falls short of.
 - The project's conventions come first
 - Language
 - Audit: constraints, checklist, report format, return
+- Re-audit: a second round on the same team
 - Applying audit findings
 - Adopt, add alongside, replace
 
@@ -71,8 +72,18 @@ done or not checked" that the list was incomplete.
 | Tests that guard the agent files | `claude.guard_tests`, `claude.guard_scripts` | A constraint: a proposed change must keep them passing |
 | Existing skills and what they do | `claude.skill_details` | Overlap check; the project's own workflow and improvement skills |
 | Scripts CLAUDE.md does not mention | `package_scripts_not_in_claude_md` | Documentation gaps to report |
-| What loads into every subagent start | `claude.always_loaded` | Checklist item i |
+| What loads into every subagent start | `claude.always_loaded`, and per agent `start_chars` | Checklist item i |
+| Descriptions that load into every main session | `claude.descriptions`, `description_chars` per agent and skill | Checklist items g and i |
+| Lines that send an agent to CLAUDE.md | `claude.claude_md_references` | Item i: each needs a new target when a section moves or an agent stops loading CLAUDE.md |
 | Home-directory paths in shared files | `claude.personal_paths` | Checklist item c |
+| Instruction and team files git does not track | `claude.untracked_files`, per repository | Checklist item c |
+| Submodules no workspace file lists, or never initialised | `workspace.submodules_not_in_code_workspace`, `workspace.submodules_not_initialised` | Which repositories the team covers |
+
+**Versions.** `agent_details[].version` holds the generator's marker, or the version a hand-built agent states next
+to its own name on its first lines ("begin your output with `reviewer 1.2.0`"); that line is then listed under
+`versioning.version_lines` as well. `language_rules` come from CLAUDE.md and the rule files, and from the team's own
+files only when the languages differ and the instruction files state nothing. `guards` on a guard lead is a list:
+every kind of file (`agents`, `skills`, `CLAUDE.md`) the script or test reads.
 
 A pattern under `.claude/` is never a report path: that is where a skill edits the team's own files. Finding-id
 hints leave out ids in code spans and code blocks, and scales such as `P1–P4`; a hint with `label: true` comes from a
@@ -138,6 +149,11 @@ Headings and labels of a report are translated. Use this table, and translate th
 | Findings that can be applied directly | Bevindingen die direct toe te passen zijn | Direkt umsetzbare Befunde | Constats applicables directement | Hallazgos aplicables directamente |
 | Findings that need a decision | Bevindingen die een beslissing vragen | Befunde, die eine Entscheidung brauchen | Constats nécessitant une décision | Hallazgos que requieren una decisión |
 | Checklist coverage | Dekking van de checklist | Abdeckung der Checkliste | Couverture de la checklist | Cobertura de la lista |
+| Earlier findings | Eerdere bevindingen | Frühere Befunde | Constats antérieurs | Hallazgos anteriores |
+| applied | toegepast | umgesetzt | appliqué | aplicado |
+| partly applied | deels toegepast | teilweise umgesetzt | partiellement appliqué | aplicado en parte |
+| open | open | offen | ouvert | abierto |
+| declined | afgewezen | abgelehnt | refusé | rechazado |
 | important | belangrijk | wichtig | important | importante |
 | suggestion | suggestie | Vorschlag | suggestion | sugerencia |
 | keep | behouden | behalten | conserver | mantener |
@@ -158,12 +174,15 @@ itself.
 - `Team state:` from the manifest check, and the scan entry (or the path of the scan file);
 - `Language:` the confirmed language code;
 - `Report path:` when the project has its own pattern, else the report directory;
-- `Conventions:` what was confirmed so far, and which leads are still unconfirmed.
+- `Conventions:` what was confirmed so far, and which leads are still unconfirmed;
+- `Previous audit:` the path of the newest earlier audit report of this team, or `none` (see "Re-audit"), and
+  `Declined:` the ids of that report the user decided not to apply, when the user said so.
 
 **Constraints (fixed).**
 
 - The audit creates exactly one file: its report. It writes nothing under `.claude/`, nothing in CLAUDE.md, no
-  manifest, no settings, no edits file. It doesn't run `manifest.py record`, `adopt`, `setting` or `bump`.
+  manifest, no settings, no edits file. The report is a deliverable the task asks for: a general instruction not to
+  create report or documentation files does not apply to it. It doesn't run `manifest.py record`, `adopt`, `setting` or `bump`.
 - It doesn't run the project's builds or test suites. It may read a guarding test to learn what the test demands.
 - Differences from the generator contract are not findings (see "Never a finding").
 - Every finding has evidence as `path:line`. A suspicion without evidence goes under "Not done or not checked".
@@ -174,23 +193,39 @@ itself.
 | | Check | Typical evidence |
 |---|---|---|
 | a | Agent or skill text that contradicts a rule in CLAUDE.md | The rule's line and the contradicting line |
-| b | Commands or scripts in a prompt that no longer match `package.json`, the build files or CI | The prompt line and the manifest or CI line |
-| c | Paths and folders in a prompt that no longer exist, new areas of the codebase no agent covers, and a home-directory path in a shared file (`claude.personal_paths`): it works on one person's machine and finds nothing for everyone else | The prompt line; the directory listing |
+| b | Commands or scripts in a prompt that no longer match `package.json`, the build files or CI. Also a permission rule or a hook in the shared settings that names a script, command, tool or MCP server the project's own files no longer have. "Deprecated" is a finding only when a file in the project says so; otherwise it goes under "Not done or not checked" | The prompt or settings line and the manifest, CI or configuration line |
+| c | Paths and folders in a prompt that no longer exist, new areas of the codebase no agent covers, and files that exist on one machine only: a home-directory path in a shared file (`claude.personal_paths`), and an instruction or team file git does not track (`claude.untracked_files`, per repository; `ignored` says whether that is on purpose). An agent that relies on such a file finds nothing for everyone else | The prompt line; the directory listing; the scan's entry |
 | d | Rules the prompts rely on that no tool enforces (no lint rule, test or hook behind them). This includes a version line per agent with a changelog (`conventions.versioning`) while no `reads` guard checks them: report it as a suggestion | The rule's line and the absence in config |
 | e | Tool set versus role: an agent that reports but can edit, or one that must write but can't | The frontmatter line |
 | f | Model choice versus the catalog's rule (fast for narrow frequent work, strongest for planning) | The frontmatter line |
 | g | Overlap: two agents, or an agent and a skill, whose descriptions claim the same situations | Both description lines |
 | h | Consistency between the agents, the workflow skill and CLAUDE.md: names, report paths, ids, versions | The lines that disagree |
-| i | Instruction load per subagent start: the size of what loads into every agent (`claude.always_loaded`: CLAUDE.md, rule files without `paths`, and their imports) against the agents' own prompts, times the number of agents a typical run of the workflow starts | The scan's numbers; the largest files; the workflow step that starts the agents |
+| i | Instruction load per subagent start: the size of what loads into every agent (`claude.always_loaded`: CLAUDE.md, rule files without `paths`, and their imports) against the agents' own prompts, times the number of agents a typical run starts. Next to it, what every main session pays: the descriptions of the agents and of the model-invocable skills (`claude.descriptions`) | The scan's numbers; the largest files; every step that starts an agent |
 
 **Item i, the numbers.** Every subagent starts with the whole CLAUDE.md hierarchy and the unscoped rule files in its
 context, next to its own prompt. Report it as a finding when `always_loaded.chars` is more than twice the median
 agent prompt (`times_median_agent_prompt` above 2), and state the numbers as the scan gives them: the characters per
-start, the factor, the files that make up most of it, and the count of agents a typical run starts, read from the
-workflow skill. Name what could move: a section only one agent needs goes into that agent's prompt or a skill; a rule
-file that concerns part of the codebase gets `paths`. The text outside the managed block is the user's, so this
-finding always needs a decision. Not counted, and to be said so: files above the project and in the user's home
-directory, and imports that leave the project (`always_loaded.not_counted`).
+start, the factor, the files that make up most of it, and the count of agents a typical run starts. Count those
+starts over every place that starts agents: a team may spread them over several skills and their reference files,
+not one workflow skill; name the files you added up. An agent with `omitClaudeMd` does not load these files:
+`agent_details[].start_chars` gives per agent what it does load besides its own prompt. State the descriptions
+(`claude.descriptions.chars`) as a second number, for the main session. The text outside the managed block is the
+user's, so this finding always needs a decision. Not counted, and to be said so: files above the project and in the
+user's home directory, and imports that leave the project (`always_loaded.not_counted`).
+
+The options of that decision, cheapest first; recommend the first that removes most of the load:
+
+1. **Scope a rule file.** A rule file that concerns part of the codebase gets `paths`, and loads only when an agent
+   reads a matching file.
+2. **Move a section to its one reader.** A section only one agent needs goes into that agent's prompt or a skill.
+   Every line in `claude.claude_md_references` that points at the section needs a new target.
+3. **Role skills.** When the main session must keep every rule and only the agents should load less: the rules
+   agents need move, word for word, into one to three skills by role; CLAUDE.md imports them with `@` lines, so the
+   main session loads the same text; each agent sets `omitClaudeMd: true` and preloads only its own skills. The
+   `streamline-agents` skill of this plugin guides the user through it, one agent first, with a check of what that
+   agent sees. Name it as the way to carry this option out; the audit itself does not write the conversion. It needs
+   Claude Code 2.1.271 or newer, and it pays from a factor well above 2 with several agents per run.
+4. Leave as it is.
 
 A guarding test (`claude.guard_tests`) is a constraint on every proposed change: say per finding when applying it
 would require changing that test too.
@@ -208,6 +243,7 @@ would require changing that test too.
 | Status | done / blocked / needs decision |
 | Task | audit of <n> agents and <n> skills, team state <state> |
 | Conventions used | <language; report path pattern; version scheme and changelog; guarding tests — each with its source> |
+| Earlier audit | <path of the previous report and its ids, e.g. "A1–A20; this round starts at A21", or "none"> |
 
 ## Summary
 
@@ -241,6 +277,14 @@ would require changing that test too.
   - Option 2: <what is done> — changes <files>; version step <step or "none">
   - Option 3: leave as it is — <what stays wrong or open>
 
+## Earlier findings
+
+<only in a re-audit; leave the section out otherwise>
+
+| Id | Finding | State | Evidence |
+|---|---|---|---|
+| A3 | <its title> | applied / partly applied / open / declined | <`path:line` or the commit that shows it; for "partly applied" the new id that covers the rest> |
+
 ## Checklist coverage
 
 | | Checked | Note |
@@ -260,7 +304,10 @@ the finding so this section can be read on its own; plus anything else only the 
 Rules for the findings:
 
 - Ids are `A1` … `An`, numbered in the order of the report and never renumbered afterwards; the edits file and the
-  user's approval refer to them.
+  user's approval refer to them. A later round on the same team continues after the highest id of the earlier
+  reports (`A21` after `A1`–`A20`), so an id names one finding for good; the header row "Earlier audit" says so.
+- The report stands on its own. It never refers to an edits file: that file is written later, outside the project,
+  and does not last. The exact new wording of a change belongs under `Change:`.
 - Two severities only: `important` (the agent does or says something wrong today) and `suggestion` (it would work
   better). No finding without a file. This holds on a project with its own severity scale too. That scale rates
   defects in the project's code (blocking, a priority from one to four); an audit finding is about a team file, and
@@ -295,15 +342,48 @@ The main session shows the summary and asks the open decisions with `AskUserQues
 per decision with these options, the recommended one first. It offers the apply step, and it does not act on a
 finding the user has not approved.
 
+## Re-audit
+
+A second round on a team that was audited before: to check what the first round changed, or some time later.
+
+**Finding the previous report.** An audit-only run stores nothing, so the report folder is the record. Before the
+delegation, the main session looks in the folder the audit report goes to for earlier audit reports of this team (a
+file whose title line starts with "Team audit", or its translation) and passes the newest as `Previous audit:`. It
+asks the user which of its open findings were declined on purpose and passes those ids as `Declined:`; when the user
+does not say, the helper treats every finding that was not applied as open.
+
+**What the helper does with it.**
+
+1. Read the previous report, and with `git log` and `git diff` (read-only) the commits that applied it, when the
+   project is a git repository.
+2. Give every earlier finding a state in "Earlier findings": `applied` (the change is there and does what the finding
+   meant), `partly applied` (some of it is missing, or other files still describe the old situation: a README, a
+   skill's reference file, a changelog), `open` (not applied) or `declined` (the delegation says so). Evidence per
+   row.
+3. Number new findings after the highest earlier id. What is left of a `partly applied` finding is a new finding
+   with a new id that names the old one; the old id is not reused.
+4. Don't repeat a `declined` or `open` finding as a new one, and don't count it in the summary's totals. They are
+   listed once, in "Earlier findings". A declined finding comes back only when the files changed so that it is now
+   wrong in a new way; say what changed.
+5. Run the whole checklist again: a first round's edits can cause new contradictions (item h).
+
+Without a previous report this section does not apply, and "Earlier audit" in the header table says "none".
+
 ## Applying audit findings
 
 Optional, and only after the user has said which findings to apply (all directly applicable ones, or a list of ids).
 
-1. Delegate an `edits` task to the helper with the path of the audit report and the approved ids. For a finding that
-   needed a decision, pass the user's decision. The helper writes the edits file next to the audit report, with the
-   same name and the extension `.edits.json`, and its own short report next to it as well, with `-edits` before
-   `.md` (`2026-12-14-team-audit.md` → `2026-12-14-team-audit.edits.json` and `2026-12-14-team-audit-edits.md`). It
-   changes no other file.
+**The edits file is working material.** It is written to the plugin's folder in the system temp directory, not to
+the project: `scan_project.py . --commands` prints that folder, and the scan has it under `commands.edits_dir`. Its
+name is `<project slug>-<name of the audit report>.edits.json`. It is never committed and no report refers to it;
+once the findings are applied it has no value, and when it is gone the helper can write it again from the report.
+`apply_edits.py` prints a note when an edits file lies inside the project. So an audit-only run that ends with
+applied findings leaves one new file in the project: the audit report.
+
+1. Delegate an `edits` task to the helper with the path of the audit report, the approved ids and `Edits path:` (the
+   full path of the edits file in that temp folder). For a finding that needed a decision, pass the user's decision.
+   The helper writes the edits file there and no report file: its return is the report of this task. It changes no
+   file in the project.
 2. Each finding becomes one or more edits with the exact old and new text. The project's own bookkeeping (a version
    line, a changelog entry, by the project's scheme) goes under `follow_up`. Write **one follow-up per finding**, with
    that one id in `for`, so a subset chosen with `--ids` takes along exactly its own bookkeeping and no changelog
@@ -322,9 +402,9 @@ Optional, and only after the user has said which findings to apply (all directly
 3. Show the user what will change, then apply:
 
 ```bash
-python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <report>.edits.json --dry-run            # diff, writes nothing
-python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <report>.edits.json --ids A1,A3,A4       # only these findings
-python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <report>.edits.json                      # every finding in the file
+python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <edits file> --dry-run            # diff, writes nothing
+python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <edits file> --ids A1,A3,A4       # only these findings
+python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <edits file>                      # every finding in the file
 ```
 
 The script applies a finding only when each of its edits matches exactly once and every finding it requires is
@@ -332,7 +412,8 @@ applied too, writes nothing when a selected finding fails (unless `--skip-failed
 per id, followed by the size of each changed file before and after. Show the user those sizes when a finding was
 approved for its saving. When the project has its own improvement
 skill, hand it the edits file instead: it holds everything that skill needs. After applying, run the project's
-guarding tests if the user wants that; say so if you did not.
+guarding tests if the user wants that; say so if you did not. When every approved finding is applied, the edits file
+may be deleted; nothing in the project points at it.
 
 The format of the edits file is in the docstring of `scripts/apply_edits.py`.
 
