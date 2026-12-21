@@ -16,7 +16,7 @@ The output lives in the project and is meant to be committed, so the whole team 
 
 **Language.** Reports and the project-specific text of agents are written in the project's language, which the scan detects from CLAUDE.md and the existing agents (`claude.conventions.language`). On `confidence: high` use it; otherwise ask the user once. A project that writes its agents in one language and CLAUDE.md in another is reported as such (`language.split`), and each text follows the file it lands in. The lines that scripts and the workflow read (return lines such as `Status:`, the fixed blocks, section headings of generated agents, ids, commands) stay in English in every language; `references/existing-team.md` has the rule and a translation table for report headings.
 
-**A project that already has a team** is not a greenfield run. When agents exist that this skill did not write, step 2 stops and asks what the user wants before anything is proposed; see "Using this on a project that already has a team".
+**A project that already has a team** is not a greenfield run. When agents exist that this skill did not write, step 2 stops and asks what the user wants before anything is proposed; see `references/existing-team.md`.
 
 ## Why it works this way
 
@@ -119,7 +119,7 @@ Signals come from dependency manifests, so treat them as leads: a detected tool 
 
 The scanner can't see conventions (layering, naming, error handling, test style), and the agents' prompts need them. Delegate an `analyze` task per project to the helper, which reads the README, the existing CLAUDE.md, the CI config and one or two representative source and test files. Without the helper, read those yourself. Keep it quick; the goal is accurate agent prompts, not an audit.
 
-The manifest check tells you what a previous run generated and what the user decided: files they edited or deleted, agents they rejected, and settings they overrode. Section "Re-running" explains how to honor each. It also reports the `team_state`, which decides step 2.
+The manifest check tells you what a previous run generated and what the user decided: files they edited or deleted, agents they rejected, and settings they overrode. `references/re-running.md` explains how to honor each: read it whenever the check found a manifest. It also reports the `team_state`, which decides step 2.
 
 ### 2. Existing team: ask before proposing
 
@@ -128,9 +128,9 @@ Look at `team_state` before anything else:
 - `none`: go to step 3. If `user_owned_skills` is not empty, read their descriptions (`claude.skill_details`) so the proposal doesn't duplicate a workflow the project already has.
 - `unmanaged`: the project has a hand-built team. **Stop here.** Read `references/existing-team.md`, tell the user what the scan found (number of agents and skills, language, the convention leads), and ask the standard question with its four options: audit only, adopt, add missing roles alongside, replace with a generated team. Do not build a proposal, choose a report directory or write anything before the answer.
 - `adopted`: the user registered their own team earlier. Don't ask again; offer an audit, and write only what they ask for.
-- `generated` or `mixed`: a later run; follow "Re-running". Hand-built agents in a `mixed` team stay as they are.
+- `generated` or `mixed`: a later run; follow `references/re-running.md`. Hand-built agents in a `mixed` team stay as they are.
 
-What the answer leads to is described in "Using this on a project that already has a team".
+What each answer leads to, the audit-only recipe and how approved findings are applied are in `references/existing-team.md`.
 
 ### 3. Decide the mode
 
@@ -175,7 +175,7 @@ For each agent decide:
 - `tools`: the smallest set that lets it do its job, always listed; omitted only for an agent that needs connected (MCP) tools. Report-only roles get no `Edit`; they get `Write` for their report file only (see the catalog).
 - `model` and `effort`: from the catalog unless the user or the manifest says otherwise. Always written in the file: never `inherit`, never left out.
 - `maxTurns` (read-only roles) and the report level (`always`, `on-findings`, `never`): from the catalog. No `skills:` preload unless every run of the agent needs that skill; then give the reason in the proposal.
-- The project-specific parts of the prompt: the role statement, the Context section and the working steps. The rest (sections, first step, self-check, boundaries, report format, version marker) is fixed by `references/agent-contracts.md`.
+- The project-specific parts of the prompt: the role statement, the Context section and the working steps. The rest (sections, first step, self-check, deliver step, boundaries, the connected-systems rule, report format, version marker) is fixed by `references/agent-contracts.md`.
 
 ### 5. Show the proposal, get approval, record decisions
 
@@ -225,7 +225,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/manifest.py" record . ".claude/agents/*.md" 
 
 `validate_agents.py` reads the manifest's settings: with a `report_pattern`, generated agents are checked against the project's pattern in place of the default report path. Hand-built agents get the frontmatter checks only.
 
-The validator checks frontmatter (including values that a strict YAML parser would reject, such as an unquoted description containing `: `), names, models, tools, leftover `{{placeholders}}`, the contract (version marker, the four sections, first step, self-check, report-file step and path, boundaries, the role's return lines), that the workflow skill and the CLAUDE.md table name existing agents with the right model, that every agent is used in a phase, and that the agents match the user's recorded decisions. Fix every error and re-run until it passes; warnings are judgment calls. Five of them are about what the team costs on every run, and a freshly generated team should have none: no `model` or `effort`, a description over 300 characters, a `skills:` preload (not when the agent sets `omitClaudeMd`: its rules then come from those skills), a read-only agent without `maxTurns`, and a CLAUDE.md over 200 lines (that last one is the user's to fix).
+The validator checks frontmatter (including values that a strict YAML parser would reject, such as an unquoted description containing `: `), names, models, tools, leftover `{{placeholders}}`, the contract (version marker, the four sections, first step, self-check, report-file step and path, boundaries, the role's return lines), that the workflow skill and the CLAUDE.md table name existing agents with the right model, that every agent is used in a phase, and that the agents match the user's recorded decisions. Fix every error and re-run until it passes; warnings are judgment calls, except that a freshly generated agent never lacks the deliver step or, when it inherits all tools, the `Proposed writes:` line. Five of them are about what the team costs on every run, and a freshly generated team should have none: no `model` or `effort`, a description over 300 characters, a `skills:` preload (not when the agent sets `omitClaudeMd`: its rules then come from those skills), a read-only agent without `maxTurns`, and a CLAUDE.md over 200 lines (that last one is the user's to fix).
 
 Record the agent files and the workflow skill you wrote in this run. `record` stores each agent's version and refuses an agent whose content changed while its version didn't; bump it and record again. For a CLAUDE.md only the hash of the managed block is recorded: the rest of the file is the user's and is not tracked. The first `record` of a team also stores the plugin version it was generated with (`team_version`); later records leave it alone. In option C, run the three commands inside each repo, and name each repo's CLAUDE.md that got a block.
 
@@ -242,67 +242,12 @@ Mention once that the team can learn from its own sessions: after a task in whic
 - you had to improvise: the skill or a reference didn't cover the situation, two rules contradicted each other, or a script missed or misread something (the helper lists these under `Plugin notes:`);
 - the project has a structure, agent, convention or workflow that would help other projects too.
 
-Say what you would report in one sentence and ask whether to draft it, for example: "The scanner missed this project's migration folder; shall I draft a short report for the plugin's maintainer? You read it before anything is sent." On yes, use the `project-agents:feedback` skill: it writes a draft outside the project, keeps the project anonymous, and sends nothing until the user approved the exact text. Don't offer when the run went by the book, when `settings.feedback` is `never`, or a second time in the same session. An audit that promised to write one file still writes one file: the draft never goes into the project.
-
-## Using this on a project that already has a team
-
-Step 2 asks the standard question when `team_state` is `unmanaged`. The full rules are in `references/existing-team.md`; this is what each answer means.
-
-| Answer | What happens | What is written |
-|---|---|---|
-| **Audit only** | The existing team is checked against the codebase and the project's own rules | The audit report, and nothing else |
-| **Adopt** | The existing files are registered as user-owned; CLAUDE.md gets the routing block | The manifest and the managed block |
-| **Add missing roles alongside** | The normal flow from step 3, limited to roles the team lacks | New agents after approval; no existing file changes |
-| **Replace with a generated team** | The normal flow; old files are retired one by one with approval | Everything the normal flow writes |
-
-### The audit-only recipe
-
-1. Confirm the conventions. Read the lines the scan's leads name (`claude.conventions`, `claude.guard_tests`): the language, the report path pattern, the finding ids, the version scheme and changelog, and any test that guards the agent files. Ask the user only about what the files leave open.
-2. Choose the report path by the project's pattern when it has one (agent segment `team-audit`), else `docs/agents/agent-team-builder/`. Tell the user where the report will go.
-3. Look in the folder the report goes to for an earlier audit report of this team. When there is one, this is a re-audit: pass the newest as `Previous audit:` and ask the user which of its open findings were declined on purpose (`Declined:`); "Re-audit" in `references/existing-team.md` has the rules. Then delegate `audit` to the helper with `Team state:`, `Language:`, `Report path:` (or the report directory), `Conventions:`, `Subject:` and `Date:`. The helper works by the fixed constraints: it writes its report and nothing else (nothing under `.claude/`, nothing in CLAUDE.md, no manifest), it runs no builds or tests, and differences from the generator contract are not findings.
-4. Show the user the summary and the verdict per file, then ask the open decisions. Findings carry ids `A1` … `An`, a severity, and evidence as `path:line`; findings that can be applied directly are listed apart from findings that need a decision. The helper returns each decision as a question with two to four options, what each changes, and a recommended one: put those to the user as they stand (with `AskUserQuestion` when available), without rewriting them from the finding bodies.
-5. Stop there unless the user wants findings applied. Don't run `manifest.py record`, `adopt` or `setting` in this mode: the acceptance test for "audit only" is that exactly one file was created.
-
-### Applying findings (optional)
-
-When the user approves findings (all directly applicable ones, or a list of ids), delegate `edits` to the helper with the audit report's path, the approved ids, the user's decisions and an `Edits path:`. The edits file is working material and stays out of the project: it goes to the plugin's folder in the system temp directory (`commands.edits_dir` in the scan, also printed by `scan_project.py . --commands`), named `<project slug>-<name of the audit report>.edits.json`. The helper writes the exact old and new text per finding there, and the project's own bookkeeping (version line, changelog) as follow-up edits; it writes no report file for this task. Then:
-
-```bash
-python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <edits file> --dry-run
-python "${CLAUDE_SKILL_DIR}/scripts/apply_edits.py" . <edits file> --ids A1,A3,A4
-```
-
-After an audit-only run with applied findings the project holds one new file, the audit report, and that report does not mention the edits file. Never commit an edits file.
-
-Show the dry run before applying, including its size lines when a finding was approved for its saving. When a finding requires another one (`requires` in the edits file), the script refuses a selection that leaves the required id out and names it: add that id, or ask the user. A project with its own improvement skill can be handed the edits file instead. Never read each target file and patch it by hand; that is what the edits file and the script are for.
-
-## Re-running
-
-Treat a later run as a refresh: scan again, compare with the manifest and the existing agents, and propose only the differences. A refresh is about what changed in the **codebase**: new agents needed, stale commands, agents that no longer earn their place. What changed in the **plugin** (templates, defaults, token settings) is the `improve-agents` skill's job; when the team is older than the plugin, say so and point there. Honor the manifest check:
-
-| Report key | Meaning | What to do |
-|---|---|---|
-| `unchanged` | Generated, not touched since | Update freely when the scan shows something changed (for example a new test command), and bump the version |
-| `settings.report_dir` | Where agents write their reports | Keep using it; never move or delete existing reports |
-| `agent_versions` | Current version per generated agent | Show old → new in the proposal for every agent you change |
-| `team_version` older than `skill_version` | The team was generated with, or last upgraded to, an older plugin version. `team_version_source: legacy` means the manifest predates 1.6: read it as "that version or older" | Say so in the proposal and point to the `improve-agents` skill, which brings templates and defaults to the current version. This refresh does not do that. One exception: an agent the validator rejects (no version marker, missing sections) can't be refreshed as it is; rebuild it to the contract as a `major` bump, after approval |
-| `blocks` | The managed block of each recorded CLAUDE.md: `unchanged`, `edited` or `missing` | An edited block is overwritten by a refresh, as its last line says; show the diff first |
-| `edited_by_user` | Generated, then hand-edited | Show a diff and ask per file: keep theirs, overwrite, or merge |
-| `deleted_by_user` | Generated, then removed | Don't recreate it. Ask once whether it should stay gone; if so, `decide . reject <name>` and `forget` the file |
-| `user_owned` | Not created by this skill | Leave alone. Include it in the routing table if relevant |
-| `adopted`, `adopted_changed` | Hand-built files registered with `adopt`; some changed since | Leave alone; changes are expected, they are the user's files. An audit is the way to comment on them |
-| `team_state` | `none`, `unmanaged`, `adopted`, `generated` or `mixed` | Decides step 2 |
-| `settings.language`, `settings.report_pattern`, `settings.versioning`, `settings.changelog` | The project's confirmed conventions | Keep using them; don't fall back to this skill's defaults |
-| `settings.feedback` | `never`: the user doesn't want to be asked about feedback for the maintainer | Don't offer it |
-| `settings.helper_model` | The model the user chose for the helper's `audit`, `edits` and `improve` tasks | Pass it as the `model` of those delegations; see "The helper's model" |
-| `decisions.rejected` | The user said no earlier | Don't propose it again unless the codebase changed in a way that makes it clearly relevant; then mention it once |
-| `decisions.overrides` | The user changed a setting | Keep using their value |
-
-When an agent is retired, delete its file only with the user's approval, then `manifest.py forget . <path>`.
+Say what you would report in one sentence and ask whether to draft it, for example: "The scanner missed this project's migration folder; shall I draft a short report for the plugin's maintainer? You read it before anything is sent." The feedback skill starts only when the user types it, so on yes ask them to type `/project-agents:feedback` in this session: it then drafts from what this run found, writes the draft outside the project, keeps the project anonymous, and sends nothing until the user approved the exact text. Don't offer when the run went by the book, when `settings.feedback` is `never`, or a second time in the same session. An audit that promised to write one file still writes one file: the draft never goes into the project.
 
 ## Reference files
 
-- `references/existing-team.md`: team states, the standard question, the project's conventions, language, the audit (constraints, checklist, report format) and applying findings. Read in step 2 whenever agents already exist.
+- `references/existing-team.md`: team states, the standard question, the project's conventions, language, the audit (the audit-only recipe, constraints, checklist, report format), the re-audit and applying findings. Read in step 2 whenever agents already exist.
+- `references/re-running.md`: a later run on a team with a manifest: what each key of the manifest check means and how to honor it. Read in step 1 whenever the check found a manifest.
 - `references/agent-catalog.md`: roles, when to include them, default tools/model/effort. Read in step 4.
 - `references/agent-file-format.md`: agent file format, how to write descriptions and prompts, a full example. Read in steps 4 and 6.
 - `references/agent-contracts.md`: the fixed parts of every generated agent: version marker, sections, boundaries, the report file (location, name, template) and the return format per role. Read in step 6.

@@ -12,7 +12,7 @@ description: >-                     # required; when Claude should delegate (see
 tools: Read, Grep, Glob, Bash, Write  # the minimum for the role; omit only when it needs connected (MCP) tools
 model: haiku                        # always set; haiku | sonnet | opus | fable | full model id
 effort: medium                      # always set; low | medium | high | xhigh | max
-maxTurns: 15                        # read-only roles: 15 reviewers and checkers, 30 planner and investigator
+maxTurns: 15                        # read-only roles: 15 reviewers and checkers; planner and investigator 50, 80 in a workspace
 color: blue                         # optional; red blue green yellow purple orange pink cyan
 ---
 ```
@@ -21,13 +21,15 @@ color: blue                         # optional; red blue green yellow purple ora
 
 Other supported fields, use only with a reason: `disallowedTools`, `mcpServers`, `hooks`, `memory` (`user` | `project` | `local`), `background`, `isolation: worktree`, `omitClaudeMd`.
 
+Don't set `isolation: worktree` on an agent that runs tests when the project's dev environment serves a fixed checkout path (a container that mounts the repo, a local server pointed at its folder): tests started from the worktree then run against the regular checkout's code, and a pass says nothing about the agent's change.
+
 `skills` is off by default: it injects the full text of each listed skill every time the agent starts. Use it only when every run of the agent needs that skill, and state the reason in the proposal. A skill that sets `disable-model-invocation: true` can't be preloaded.
 
 Notes:
 
 - `model` and `effort` are optional for Claude Code and required here. An agent without them, or with `model: inherit`, runs on whatever the session uses, which is often the most expensive model the user has.
 - List `tools`, the minimum the role needs. Listing excludes everything else, including MCP tools, so omit `tools` only for an agent that needs connected tools (issue tracker, error tracker).
-- `maxTurns` stops a read-only agent that got stuck. Claude Code then returns what the agent has so far, marked as partial, and the agent can be resumed.
+- `maxTurns` stops a read-only agent that got stuck. Claude Code documents that it then returns the agent's output marked as partial and that the agent can be resumed; in one observed run a planner stopped with no report at all. Don't count on a partial result: the fixed deliver step (`agent-contracts.md`) makes the agent finish with one, and the workflow resumes an agent that came back without one. The cap is a stop for runaway cost, not a budget: an agent that finishes early costs no more under a higher cap.
 - Don't add a `Skill` entry to `tools`; use the `skills` field to preload a skill.
 - Keep `omitClaudeMd` off: the agents rely on CLAUDE.md for project conventions. The one exception is the role-skills setup, where the user chose to give agents their rules through preloaded rule skills in place of CLAUDE.md (the `streamline-agents` skill; "Role skills" in `agent-contracts.md`). Then `omitClaudeMd: true` and `skills:` go together, and the first step changes with them. Never set `omitClaudeMd` without `skills:`; the validator warns.
 
@@ -56,7 +58,7 @@ The structure is fixed; `references/agent-contracts.md` has the literal blocks a
 1. **Version marker** as the first line under the frontmatter.
 2. **Role in one or two sentences**, including what the agent does *not* do.
 3. `## Context`: project facts from the scan: stack, layout, conventions, the commands it will need. Be specific ("tests: `./mvnw -pl api test`"), not generic. Use `###` subsections.
-4. `## How to work`: a short numbered list. Step 1 is the fixed "read CLAUDE.md" step; code-changing agents add the fixed self-check; the last step is always the fixed report step, in the variant for the agent's report level.
+4. `## How to work`: a short numbered list. Step 1 is the fixed "read CLAUDE.md" step; code-changing agents add the fixed self-check and report-only agents the fixed deliver step; the last step is always the fixed report step, in the variant for the agent's report level.
 5. `## Output`: the fixed return format for the role, in a code block, starting with `Agent: <name> v<version>`, `Status:` and `Report:`. About ten lines come back to the main session, not the report.
 6. `## Boundaries`: the fixed boundaries block plus role-specific limits.
 
@@ -80,10 +82,10 @@ description: >-
 tools: Read, Grep, Glob, Bash, Write
 model: opus
 effort: high
-maxTurns: 30
+maxTurns: 80
 color: purple
 ---
-<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.8.0 -->
+<!-- generate-project-agents: agent=planner version=1.0.0 skill=1.9.0 -->
 
 You are the planner for this workspace. You turn a request into an implementation plan that other agents and the main
 session carry out. You do not write or change code; the only file you create is your report.
@@ -114,8 +116,12 @@ Sessions start in the workspace root, which is not inside a repo: git needs `-C 
 2. Restate the goal and acceptance criteria. If they are missing, plan on stated assumptions and list them.
 3. Find the affected code. Prefer targeted Grep and Glob over reading whole directories.
 4. Choose an approach that fits the existing patterns; mention an alternative only when the trade-off is real.
-5. Order the steps so that each one leaves the code building, and give each step one owner.
-6. Write your detailed report to `docs/agents/planner/v1.0.0-<subject>-<date>.md` (see "Report file" for the
+5. Order the steps so that each one leaves the code building, and give each step one owner. When a step changes
+   code that another repo consumes, add a test step in that repo.
+6. Deliver in every run: your turns are limited, and a run that ends while you are still reading returns nothing.
+   Do reads that don't depend on each other in one turn. A check you can't finish goes under "Not done or not
+   checked" (in your report, or in your return when you write none) instead of into more reading.
+7. Write your detailed report to `docs/agents/planner/v1.0.0-<subject>-<date>.md` (see "Report file" for the
    name and the template), then return the short summary from "Output" with the path on the `Report:` line.
 
 ### Report file

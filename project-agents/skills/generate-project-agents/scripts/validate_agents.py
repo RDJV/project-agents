@@ -13,6 +13,9 @@ Usage:
 Warnings about what a team costs on every run: no model or effort (the agent inherits the session's), a
 description over 300 characters, a skills preload (unless the agent sets omitClaudeMd: its rules then come
 from those skills), a read-only agent without maxTurns, and with --claude-md a CLAUDE.md over 200 lines.
+Warnings about what may not arrive: a preloaded skill that is missing, sets disable-model-invocation or
+has paths. For agents generated with plugin 1.9.0 or newer, warnings for the blocks added in that version:
+the deliver step of report-only agents and the proposed-writes rule of agents that inherit all tools.
 
 A project with its own report convention stores it as the manifest setting report_pattern; generated
 agents are then checked against that pattern in place of the default report path. Hand-built agents
@@ -52,6 +55,14 @@ READ_ONLY_HINT = ("planner", "review", "security", "investigator")
 LEVEL_RE = re.compile(r"report\s+level:\s*(always|on-findings|never)", re.I)   # the step may be re-wrapped
 DESCRIPTION_MAX = 300    # descriptions load into the main context of every session
 CLAUDE_MD_MAX = 200      # lines; CLAUDE.md loads into the main session and into every agent
+DELIVER_STEP = "Deliver in every run"   # the deliver step of report-only agents (contract since 1.9.0)
+PROPOSED_WRITES = "Proposed writes:"     # agents with connected tools return writes instead of making them
+
+
+def at_least(version: str, minimum: tuple[int, ...]) -> bool:
+    """True when a dotted version is the minimum or newer; an unreadable version counts as older."""
+    parts = re.findall(r"\d+", version)[:3]
+    return len(parts) == 3 and tuple(int(p) for p in parts) >= minimum
 
 
 def report_level(how: str) -> str:
@@ -173,6 +184,15 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
             errors.append("a report-only agent with Bash must list its allowed commands in Boundaries")
     if writes and any(h in name for h in READ_ONLY_HINT):
         warnings.append("this role is meant to be read-only, but it can edit files")
+    if name != HELPER and at_least(m.group(3), (1, 9, 0)):
+        # blocks added in 1.9.0: warnings, because a version bump also moves the marker of an older agent
+        if not writes and DELIVER_STEP not in how:
+            warnings.append(f"report-only agent without the deliver step ('{DELIVER_STEP}: ...' in "
+                            "agent-contracts.md): at its turn limit it may stop with nothing to return")
+        if not tools and (PROPOSED_WRITES not in output or "never write to them" not in bounds):
+            warnings.append(f"inherits all tools, so it can reach connected systems: it needs the "
+                            f"'{PROPOSED_WRITES}' return line and the boundary that it never writes to them "
+                            "(agent-contracts.md)")
     return errors, warnings
 
 
@@ -208,6 +228,9 @@ def preload_problems(path: Path, fm: dict) -> list[str]:
         if str(head.get("disable-model-invocation") or "").lower() == "true":
             out.append(f"skill '{skill}' sets disable-model-invocation, so Claude Code can't preload it and the "
                        "agent starts without it")
+        if head.get("paths"):
+            out.append(f"skill '{skill}' sets 'paths'; a preloaded skill with paths may not arrive (observed: the "
+                       "agent started without it). Remove 'paths', and check what the agent sees")
     return out
 
 
@@ -371,7 +394,7 @@ def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
     if turns and not (turns.isdigit() and int(turns) > 0):
         errors.append(f"maxTurns must be a positive number (found '{turns}')")
     if not turns and name != HELPER and not can_edit(tools, fm):
-        warnings.append("read-only agent without 'maxTurns'; a cap (reviewers 15, planner 30) stops a stuck run")
+        warnings.append("read-only agent without 'maxTurns'; a cap (reviewers 15, planner 50, or 80 in a workspace) stops a stuck run")
 
     if len(body.strip()) < 80:
         errors.append("system prompt (body) is missing or nearly empty")

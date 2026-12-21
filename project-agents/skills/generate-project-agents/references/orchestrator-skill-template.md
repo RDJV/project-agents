@@ -59,11 +59,13 @@ the ones listed (the number after `Blocking:`, `Should fix:` or `Findings:` says
 - `Verdict: changes required` (code-reviewer): fix the Blocking items and review again.
 - `Security-sensitive: yes` (code-reviewer): run `security-dependency-checker`.
 - `Size:` (planner): use it to correct your own size estimate.
+- `Proposed writes:` (agents that read connected systems): show the user each write with its exact text and the
+  system it goes to, and perform it only after the user approved that write. One approval covers one write.
 
 A return without its `Agent:`, `Status:` and `Report:` lines is incomplete: ask the agent to report in its fixed
-format. A return that Claude Code marks as partial means the agent reached its turn limit: resume it once so it can
-finish. If it stops again, narrow the task (fewer files, one question) or tell the user; don't start the same task
-from scratch.
+format. An agent that reached its turn limit comes back marked as partial, or with no report at all: resume it once
+with "Deliver now: return your result in the fixed format and mark what you did not verify as not checked." If it
+stops again, narrow the task (fewer files, one question) or tell the user; don't start the same task from scratch.
 
 ## Team
 
@@ -131,7 +133,12 @@ Work through the approved steps in order.
 - Steps owned by `main`: implement them yourself.
 - Steps owned by an agent: delegate with the step text, the relevant part of the plan and the files involved.
 - If a step turns out larger than planned or needs a decision, pause and ask the user instead of improvising.
+- At most one agent at a time, you included, runs tests in the same repo or checkout: test runs there share test
+  databases, fixtures, snapshots and build output, and a second run makes the first fail as if the code were wrong.
+  Read-only agents may run alongside.
 [workspace] - Steps in different repos may run in parallel only when neither depends on the other's result.
+[workspace] - When a step changes a package or API that other repos consume, run the tests in each consuming repo
+  too, each in its own repo.
 
 ### Specialist hooks
 

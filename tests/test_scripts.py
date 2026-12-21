@@ -807,6 +807,12 @@ class CostWarnings(TempProject):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("omitClaudeMd without 'skills'", result.stdout)
 
+    def test_a_preloaded_skill_with_paths_may_not_arrive(self):
+        self.rule_skill('paths:\n  - "src/**"\n')
+        result = self.validate(self.role_skills_agent())
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("skill 'team-base' sets 'paths'", result.stdout)
+
     def test_the_first_step_follows_omit_claude_md(self):
         self.rule_skill()
         result = self.validate(fixtures.current_agent(frontmatter="omitClaudeMd: true\nskills: team-base"))
@@ -1337,9 +1343,10 @@ class PluginFiles(unittest.TestCase):
         helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
         skill = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
         improve = (PLUGIN / "skills" / "improve-agents" / "SKILL.md").read_text(encoding="utf-8")
-        for text in (reference, helper, skill):
+        for text in (reference, helper):
             for needle in ("Previous audit:", "Edits path:"):
                 self.assertIn(needle, text)
+        self.assertIn("`references/existing-team.md`", skill)   # the audit recipe moved there in 1.9.0
         for needle in ("## Re-audit", "## Earlier findings", "| Earlier findings | Eerdere bevindingen |",
                        "continues after the highest id", "commands.edits_dir"):
             self.assertIn(needle, reference)
@@ -1418,9 +1425,32 @@ class PluginFiles(unittest.TestCase):
         skill = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
         reference = (PLUGIN / "skills" / "generate-project-agents" / "references" / "existing-team.md")
         self.assertTrue(reference.is_file())
-        for needle in ("unmanaged", "Audit only", "audit-only recipe", "apply_edits.py", "Open points are the user's"):
+        for needle in ("unmanaged", "Open points are the user's", "references/existing-team.md"):
             self.assertIn(needle, skill)
-        self.assertNotIn("{{", reference.read_text(encoding="utf-8"))
+        text = reference.read_text(encoding="utf-8")
+        for needle in ("Audit only", "audit-only recipe", "apply_edits.py", "Never commit"):
+            self.assertIn(needle, text)
+        self.assertNotIn("{{", text)
+
+    def test_a_first_run_does_not_load_the_other_modes(self):
+        folder = PLUGIN / "skills" / "generate-project-agents"
+        skill = (folder / "SKILL.md").read_text(encoding="utf-8")
+        for heading in ("## Using this on a project that already has a team", "## Re-running",
+                        "### The audit-only recipe", "### Applying findings"):
+            self.assertNotIn(heading, skill)
+        rerun = (folder / "references" / "re-running.md").read_text(encoding="utf-8")
+        self.assertIn("`references/re-running.md`", skill)
+        for key in ("edited_by_user", "deleted_by_user", "settings.feedback", "settings.helper_model",
+                    "decisions.overrides", "manifest.py forget"):
+            self.assertIn(key, rerun)
+
+    def test_feedback_starts_only_when_typed(self):
+        head = (PLUGIN / "skills" / "feedback" / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
+        self.assertIn("disable-model-invocation: true", head)
+        for skill in ("generate-project-agents", "streamline-agents"):
+            text = (PLUGIN / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("type `/project-agents:feedback`", text, skill)
+            self.assertNotIn("use the `project-agents:feedback` skill", text, skill)
 
     def test_helper_agent_has_no_cost_warnings(self):
         result = run("validate_agents.py", PLUGIN / "agents" / "agent-team-builder.md")
@@ -1450,8 +1480,8 @@ class PluginFiles(unittest.TestCase):
         helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
         self.assertIn("improve-agents", helper)
         self.assertIn("**improve**", helper)
-        generate = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("point to the `improve-agents` skill", generate)
+        rerun = (PLUGIN / "skills" / "generate-project-agents" / "references" / "re-running.md").read_text(encoding="utf-8")
+        self.assertIn("point to the `improve-agents` skill", rerun)
 
     def test_example_agent_in_the_file_format_passes_without_warnings(self):
         reference = (SCRIPTS.parent / "references" / "agent-file-format.md").read_text(encoding="utf-8")
@@ -1462,6 +1492,81 @@ class PluginFiles(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("warning", result.stdout)
         self.assertIn(f"skill={plugin_version()} -->", example)
+
+
+class BlocksOf19(TempProject):
+    """The deliver step and the connected-systems rule, added to the contract in 1.9.0."""
+
+    CONTRACTS = (SCRIPTS.parent / "references" / "agent-contracts.md").read_text(encoding="utf-8")
+    READ_STEP = "2. Read the diff with `git diff` and compare it with the plan.\n"
+
+    def block(self, start: str) -> str:
+        import re
+        found = re.findall(r"```\n(" + re.escape(start) + r".*?)\n```", self.CONTRACTS, flags=re.S)
+        self.assertEqual(len(found), 1, start)
+        return found[0]
+
+    def deliver(self, text: str) -> str:
+        self.assertIn(self.READ_STEP, text)
+        return text.replace(self.READ_STEP, self.READ_STEP + self.block("N. Deliver in every run").replace("N.", "3.", 1) + "\n")
+
+    def validate(self, text: str) -> subprocess.CompletedProcess:
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", text)
+        return run("validate_agents.py", self.root / ".claude" / "agents")
+
+    def connector_agent(self, output: str = fixtures.REVIEW_OUTPUT) -> str:
+        text = fixtures.current_agent(skill="1.9.0", frontmatter="disallowedTools: Edit, NotebookEdit", output=output)
+        return self.deliver("\n".join(line for line in text.split("\n") if not line.startswith("tools:")))
+
+    def test_a_report_only_agent_of_1_9_needs_the_deliver_step(self):
+        result = self.validate(fixtures.current_agent(skill="1.9.0"))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("without the deliver step", result.stdout)
+        result = self.validate(self.deliver(fixtures.current_agent(skill="1.9.0")))
+        self.assertNotIn("warning", result.stdout)
+
+    def test_an_agent_generated_before_1_9_is_not_held_to_it(self):
+        result = self.validate(fixtures.current_agent(skill="1.8.0"))
+        self.assertNotIn("warning", result.stdout)
+
+    def test_an_agent_that_edits_needs_no_deliver_step(self):
+        text = fixtures.current_agent(skill="1.9.0", tools="Read, Grep, Glob, Edit, Write, Bash", max_turns=None,
+                                      output="Scope: as planned\nFiles changed: <list>\nChecks run: <commands>")
+        text = text.replace("- The only file you create is your report. You change nothing else. Bash is for these "
+                            "read-only commands only:\n  `git diff`, `git log`, `git status`.\n", "")
+        text = text.replace("2. Read the diff", "2. Before you report, run `npm run test` and fix what you broke. Read the diff")
+        self.assertNotIn("deliver step", self.validate(text).stdout)
+
+    def test_an_agent_with_connected_tools_proposes_writes(self):
+        result = self.validate(self.connector_agent())
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("'Proposed writes:' return line", result.stdout)
+        boundary = self.block("- Read connected systems")
+        text = self.connector_agent(output=fixtures.REVIEW_OUTPUT + "\nProposed writes: <count>")
+        text = text.replace("- Report only what you did and verified.", boundary + "\n- Report only what you did and verified.")
+        result = self.validate(text)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("warning", result.stdout)
+
+    def test_the_turn_limits_agree(self):
+        catalog = (SCRIPTS.parent / "references" / "agent-catalog.md").read_text(encoding="utf-8")
+        improve = (PLUGIN / "skills" / "improve-agents" / "SKILL.md").read_text(encoding="utf-8")
+        validator = (SCRIPTS / "validate_agents.py").read_text(encoding="utf-8")
+        self.assertIn("| maxTurns | `50` (`80` in workspace mode) |", catalog)
+        self.assertIn("planner and error investigator 50, 80 in a workspace", improve)
+        self.assertIn("planner 50, or 80 in a workspace", validator)
+        self.assertNotIn("30 for the planner", catalog)
+
+    def test_the_example_planner_has_the_deliver_step(self):
+        example = (SCRIPTS.parent / "references" / "agent-file-format.md").read_text(encoding="utf-8")
+        step = self.block("N. Deliver in every run").split(".", 1)[1]
+        self.assertIn(step, example)
+
+    def test_the_workflow_resumes_a_run_without_a_report(self):
+        template = (SCRIPTS.parent / "references" / "orchestrator-skill-template.md").read_text(encoding="utf-8")
+        for needle in ("or with no report at all", "Deliver now", "`Proposed writes:`", "One approval covers one write",
+                       "At most one agent at a time, you included, runs tests"):
+            self.assertIn(needle, template)
 
 
 if __name__ == "__main__":

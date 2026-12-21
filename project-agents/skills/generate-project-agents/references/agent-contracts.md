@@ -10,7 +10,8 @@ The parts of every generated agent that are fixed. The workflow skill reads the 
 
 - Version marker and versioning rules
 - Required sections
-- Fixed blocks: first step, self-check, report step (one variant per report level), boundaries
+- Fixed blocks: first step, self-check, deliver step, report step (one variant per report level), boundaries,
+  connected systems
 - Report file: location, name, template and length
 - Return format per role, and how long a return may be
 
@@ -53,7 +54,7 @@ Every generated agent has these four `##` sections, in this order, after a one- 
 | Section | Holds |
 |---|---|
 | `## Context` | Project facts from the scan: stack, layout, conventions, commands. Use `###` subsections (for example `### Workspace`, `### Team`). |
-| `## How to work` | A short numbered list. Starts with the fixed first step. Ends with the fixed self-check (code-changing agents) and the fixed report step (every agent, in the variant for its report level). |
+| `## How to work` | A short numbered list. Starts with the fixed first step. Ends with the fixed self-check (code-changing agents) or the fixed deliver step (report-only agents), and the fixed report step (every agent, in the variant for its report level). |
 | `## Output` | The fixed return format for the role, in a code block. |
 | `## Boundaries` | The fixed boundaries block, plus role-specific limits. |
 
@@ -106,6 +107,21 @@ A code-changing agent is one that can edit project files (it has `Edit`, or inhe
 N. Before you report, run <the checks for what you changed: test / lint / build command> and fix what you broke.
    Report the commands and their result under "Checks run". If a check can't run here, say so; don't claim it passed.
 ```
+
+### Deliver step (report-only agents, second-to-last item of "How to work")
+
+Report-only agents have a turn limit (`maxTurns`). Claude Code documents that an agent at its limit returns its
+output marked as partial; in one observed run a planner used all its turns on reading and came back with no report
+at all, so the main session had to resume it. This step makes the agent end with a result, and the limit only stops
+runaway cost:
+
+```
+N. Deliver in every run: your turns are limited, and a run that ends while you are still reading returns nothing.
+   Do reads that don't depend on each other in one turn. A check you can't finish goes under "Not done or not
+   checked" (in your report, or in your return when you write none) instead of into more reading.
+```
+
+The validator warns when a report-only agent generated with plugin 1.9.0 or newer lacks it.
 
 ### Report step (every agent, last item of "How to work")
 
@@ -178,6 +194,20 @@ For a report-only agent with report level `never`, use this line in its place:
 - You create and change no files: no source, tests, configuration or documents. Bash is for these read-only
   commands only: <list, e.g. `git diff`, `git log`, `git status`, `ls`; in a workspace with `git -C <repo>`>.
 ```
+
+Add for agents that inherit all tools (`tools` omitted, because they need connected tools such as an issue or error
+tracker):
+
+```
+- Read connected systems (issue tracker, error tracker, wiki, chat), but never write to them: no ticket, comment,
+  status change or message. Put what should be written under `Proposed writes:`; the main session writes it after
+  the user approved it.
+```
+
+A subagent's tool calls are not shown to the user while they happen, and a write to a shared tracker or channel is
+public and hard to take back. This rule moves every such write to the main session, where the user sees the exact
+text first. The rule is not enforced by a tool: `disallowedTools` only names tools the project knows of, and the
+connected servers differ per person (see the catalog's note on connected tools).
 
 Add for agents tied to one repo or directory:
 
@@ -271,6 +301,16 @@ Report: <path of the report file>
 
 The `Report:` line holds the path, or `none: no findings` (level `on-findings`, nothing to record), or `none` (level
 `never`), or `not written: <why>`.
+
+An agent that inherits all tools ends its return with one more line, after the role's lines:
+
+```
+Proposed writes: <count>
+- <system>: <what to write, one line; the full text is in the report>
+```
+
+With count 0 there are no lines under it. For the `on-findings` level a proposed write counts as a finding: the full
+text of each goes into the report.
 
 Then the role's lines, in this order. Keep the labels exactly as written, and keep every item to one line; the detail is in the report file.
 

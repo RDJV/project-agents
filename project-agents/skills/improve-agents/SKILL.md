@@ -114,10 +114,10 @@ Flag each finding as **high**, **medium** or **low** by expected saving.
 **Context loaded on every run**
 
 - Description longer than about 300 characters: descriptions load into the main context every session. Move detail into the system prompt. Medium.
-- `skills:` preload: the full skill content is injected at agent start. Keep only when the agent needs it on every run. High when the skill is large. Not a finding when the agent sets `omitClaudeMd: true`: that is the role-skills setup, where the preloaded rule skills take the place of CLAUDE.md. There, report only what the validator warns about: a preloaded skill that is missing or can't be preloaded, or `omitClaudeMd` without `skills:`.
+- `skills:` preload: the full skill content is injected at agent start. Keep only when the agent needs it on every run. High when the skill is large. Not a finding when the agent sets `omitClaudeMd: true`: that is the role-skills setup, where the preloaded rule skills take the place of CLAUDE.md. There, report only what the validator warns about: a preloaded skill that is missing, can't be preloaded or sets `paths`, or `omitClaudeMd` without `skills:`.
 - `tools` omitted on an agent that needs no connected tools: it inherits everything. List the tools it needs. Keep `tools` omitted only for agents that use MCP tools (issue tracker, error tracker). Medium.
 - CLAUDE.md over 200 lines, or workflow detail in CLAUDE.md that belongs in a skill: it loads for the main session and for every agent. High. What is outside the managed block is the user's text: name what could move, and move it only when asked.
-- Instruction load per subagent start (`claude.always_loaded`): every agent starts with CLAUDE.md, the rule files without `paths` and what they import, next to its own prompt. When that is more than twice the median agent prompt (`times_median_agent_prompt` above 2), report it with the scan's numbers: characters per start, the factor, the largest files, and the number of agents a typical run of the workflow starts. A rule file that concerns part of the codebase gets `paths`; a section only one agent needs moves to that agent or a skill. High when a run starts three agents or more. The user's text: name what could move, and move it only when asked. When the main session must keep every rule and only the agents should load less, name the `streamline-agents` skill as the way to do it: it moves the rules agents need into rule skills per role, guided and with a check on the first agent. This skill does not write that conversion as a finding's edit.
+- Instruction load per subagent start (`claude.always_loaded`): every agent starts with CLAUDE.md, the rule files without `paths` and what they import, next to its own prompt. When that is more than twice the median agent prompt (`times_median_agent_prompt` above 2), report it with the scan's numbers: characters per start, the factor, the largest files, and the number of agents a typical run of the workflow starts. A rule file that concerns part of the codebase gets `paths` (a rule file, not a skill an agent preloads: a preloaded skill with `paths` was seen not to arrive); a section only one agent needs moves to that agent or a skill. High when a run starts three agents or more. The user's text: name what could move, and move it only when asked. When the main session must keep every rule and only the agents should load less, name the `streamline-agents` skill as the way to do it: it moves the rules agents need into rule skills per role, guided and with a check on the first agent. This skill does not write that conversion as a finding's edit.
 - A saving is a count, not an impression: state the characters before and after of the text concerned, or write `estimate:` with its basis.
 - Conventions repeated in agent prompts that CLAUDE.md already states. Low.
 
@@ -126,7 +126,8 @@ Flag each finding as **high**, **medium** or **low** by expected saving.
 - Triggers that fire on any change ("after every edit"). Narrow them: reviewers after a completed implementation step with a non-trivial diff, not for typos, comments, formatting or docs-only changes. High.
 - Security checker running on every change instead of on dependency manifests, lockfiles and security-sensitive code (auth, crypto, permissions, input parsing), or on reviewer escalation. High.
 - Two agents with nearly the same description: delegation becomes unpredictable and both may run. Merge. Medium.
-- No `maxTurns` on read-only agents. Suggest a cap (reviewers and checkers 15, planner and error investigator 30) so a stuck agent stops. Low.
+- No `maxTurns` on read-only agents. Suggest a cap (reviewers and checkers 15; planner and error investigator 50, 80 in a workspace) so a stuck agent stops. Low.
+- A read-only agent whose prompt has no rule to finish with a result: at its turn limit it may come back with nothing, and the main session pays for a resume or a second run. Above all the planner and the error investigator, whose result is the product. Propose the deliver step of `references/agent-contracts.md` (in a hand-built agent, in the project's own words), with reads that don't depend on each other done in one turn; a cap of 30 or less on such an agent makes it Medium, otherwise Low.
 - Workflow skill runs all reviewers in parallel by default. Prefer: code-reviewer first, others only when their trigger matches. Medium.
 - Workflow skill does not use the built-in `Explore` agent for wide searches before planning. Medium.
 
@@ -181,8 +182,9 @@ Ask which numbers to apply: all, a selection, or none.
    python "<scripts>/claude_md_block.py" check CLAUDE.md
    ```
 
-4. Update the managed block in CLAUDE.md if agent names, triggers or the routing table changed. The edits file does this when the finding was approved; the model column and the trigger wording there must match the agent files, and the validator checks the models.
-5. Update the manifest. Record the files you changed, store what the user chose to keep different from the default, and, once every upgrade finding was either applied or declined by the user, store the plugin version the team now matches:
+4. When an applied change touches what an agent starts with (its `skills:`, the frontmatter of a skill it preloads, `omitClaudeMd`, or what CLAUDE.md imports), check one affected agent with the load test of `streamline-agents` (its step 4): one delegation that forbids tools and asks which named rules the agent can see, answered yes or no. Pick a sentence from each source that should arrive and one that should not. A wrong answer goes to the user before anything else; the validator can't see it, because the frontmatter is valid either way. One start of the agent is the cost: ask before running it.
+5. Update the managed block in CLAUDE.md if agent names, triggers or the routing table changed. The edits file does this when the finding was approved; the model column and the trigger wording there must match the agent files, and the validator checks the models.
+6. Update the manifest. Record the files you changed, store what the user chose to keep different from the default, and, once every upgrade finding was either applied or declined by the user, store the plugin version the team now matches:
 
    ```bash
    python "<scripts>/manifest.py" record . .claude/agents/<each changed agent>.md .claude/skills/<project-slug>-workflow/SKILL.md CLAUDE.md
@@ -191,7 +193,7 @@ Ask which numbers to apply: all, a selection, or none.
    ```
 
    Name the changed files, not `.claude/agents/*.md`: a hand-edited agent you left alone must keep its old hash, so later runs still see it as the user's, and `record` refuses it anyway because its version did not move. Don't run `upgraded` while upgrade findings are still open: the next run would no longer offer them. A finding the user declined is settled: it goes into the change record and is not offered again, so say that when they decline.
-6. Write a short change record to `<report dir>/improve-agents/v<plugin version>-<subject>-<date>.md` (`<subject>` such as `upgrade-1.5.0-to-1.6.0` or `token-audit`; with a `report_pattern`, use that pattern with `improve-agents` as the agent): what changed, why, old and new version per agent, and the findings the user declined.
+7. Write a short change record to `<report dir>/improve-agents/v<plugin version>-<subject>-<date>.md` (`<subject>` such as `upgrade-1.5.0-to-1.6.0` or `token-audit`; with a `report_pattern`, use that pattern with `improve-agents` as the agent): what changed, why, old and new version per agent, and the findings the user declined.
 
 ## Step 6: Tell the user how to measure
 
@@ -199,3 +201,4 @@ Ask which numbers to apply: all, a selection, or none.
 - Change one group of things at a time (models, then triggers, then reports) so the effect is attributable.
 - If a cheaper model misses findings, move that single agent one tier up rather than reverting everything.
 - Session habits the agents cannot fix: `/clear` between unrelated tickets, disable unused MCP servers, plan mode for complex work.
+- Know the ceiling. The project's own files (CLAUDE.md, its imports, unscoped rules, the descriptions) are only part of what a session starts with: `/context` shows the whole start by source, and `claude plugin details <plugin>` what each installed plugin adds, always-on and per invocation. Say this when the scan's numbers are small next to the whole: then the larger saving is in plugins and connected servers, not in the team.

@@ -13,7 +13,7 @@ is not a standard a hand-built team falls short of.
 - The standard question and what each answer writes
 - The project's conventions come first
 - Language
-- Audit: constraints, checklist, report format, return
+- Audit: the audit-only recipe, constraints, checklist, report format, return
 - Re-audit: a second round on the same team
 - Applying audit findings
 - Adopt, add alongside, replace
@@ -29,7 +29,7 @@ is not a standard a hand-built team falls short of.
 | `none` | No agents | The normal flow. Existing skills (`user_owned_skills`) are left alone and checked for overlap with the workflow skill before it is proposed. |
 | `unmanaged` | Agents exist; none was written or registered by this skill | **Stop before building a proposal and ask the standard question.** |
 | `adopted` | A hand-built team registered with `manifest.py adopt` | Don't ask again. Offer an audit; write only the routing block and what the user asks for. |
-| `generated` | Only agents this skill wrote | The refresh flow ("Re-running" in the skill). |
+| `generated` | Only agents this skill wrote | The refresh flow (`re-running.md`). |
 | `mixed` | Generated agents next to hand-built ones | The refresh flow for the generated agents; hand-built ones are `user_owned` and stay as they are. |
 
 ## The standard question
@@ -169,6 +169,14 @@ A read-only check of the existing team against the codebase and the project's ow
 the skill: the main session delegates it to the helper and shows the result; without the helper it does the same work
 itself.
 
+**The audit-only recipe (main session).**
+
+1. Confirm the conventions. Read the lines the scan's leads name (`claude.conventions`, `claude.guard_tests`): the language, the report path pattern, the finding ids, the version scheme and changelog, and any test that guards the agent files. Ask the user only about what the files leave open.
+2. Choose the report path by the project's pattern when it has one (agent segment `team-audit`), else `docs/agents/agent-team-builder/`. Tell the user where the report will go.
+3. Look in the folder the report goes to for an earlier audit report of this team. When there is one, this is a re-audit: pass the newest as `Previous audit:` and ask the user which of its open findings were declined on purpose (`Declined:`); "Re-audit" below has the rules. Then delegate `audit` to the helper with `Team state:`, `Language:`, `Report path:` (or the report directory), `Conventions:`, `Subject:` and `Date:`. The helper works by the fixed constraints: it writes its report and nothing else (nothing under `.claude/`, nothing in CLAUDE.md, no manifest), it runs no builds or tests, and differences from the generator contract are not findings.
+4. Show the user the summary and the verdict per file, then ask the open decisions ("Applying audit findings" when the user wants some applied). Findings carry ids `A1` … `An`, a severity, and evidence as `path:line`; findings that can be applied directly are listed apart from findings that need a decision. The helper returns each decision as a question with two to four options, what each changes, and a recommended one: put those to the user as they stand (with `AskUserQuestion` when available), without rewriting them from the finding bodies.
+5. Stop there unless the user wants findings applied. Don't run `manifest.py record`, `adopt` or `setting` in this mode: the acceptance test for "audit only" is that exactly one file was created.
+
 **Delegation.** Besides the usual lines (task `audit`, project root, skill directory, `Subject:`, `Date:`), give:
 
 - `Team state:` from the manifest check, and the scan entry (or the path of the scan file);
@@ -199,7 +207,7 @@ itself.
 | e | Tool set versus role: an agent that reports but can edit, or one that must write but can't | The frontmatter line |
 | f | Model choice versus the catalog's rule (fast for narrow frequent work, strongest for planning) | The frontmatter line |
 | g | Overlap: two agents, or an agent and a skill, whose descriptions claim the same situations | Both description lines |
-| h | Consistency between the agents, the workflow skill and CLAUDE.md: names, report paths, ids, versions | The lines that disagree |
+| h | Consistency between the agents, the workflow skill and CLAUDE.md: names, report paths, ids, versions. In the role-skills setup (agents with `omitClaudeMd` and `skills:`), every rule skill an agent preloads is imported by CLAUDE.md (`always_loaded.files[].imported_by` in the scan), so the main session and the agents read the same rules | The lines that disagree; the skill missing from `always_loaded.files` |
 | i | Instruction load per subagent start: the size of what loads into every agent (`claude.always_loaded`: CLAUDE.md, rule files without `paths`, and their imports) against the agents' own prompts, times the number of agents a typical run starts. Next to it, what every main session pays: the descriptions of the agents and of the model-invocable skills (`claude.descriptions`) | The scan's numbers; the largest files; every step that starts an agent |
 
 **Item i, the numbers.** Every subagent starts with the whole CLAUDE.md hierarchy and the unscoped rule files in its
@@ -216,7 +224,8 @@ user's home directory, and imports that leave the project (`always_loaded.not_co
 The options of that decision, cheapest first; recommend the first that removes most of the load:
 
 1. **Scope a rule file.** A rule file that concerns part of the codebase gets `paths`, and loads only when an agent
-   reads a matching file.
+   reads a matching file. This holds for rule files, not for a skill an agent preloads: a preloaded skill with
+   `paths` was seen not to arrive (the validator warns).
 2. **Move a section to its one reader.** A section only one agent needs goes into that agent's prompt or a skill.
    Every line in `claude.claude_md_references` that points at the section needs a new target.
 3. **Role skills.** When the main session must keep every rule and only the agents should load less: the rules
@@ -414,6 +423,9 @@ approved for its saving. When the project has its own improvement
 skill, hand it the edits file instead: it holds everything that skill needs. After applying, run the project's
 guarding tests if the user wants that; say so if you did not. When every approved finding is applied, the edits file
 may be deleted; nothing in the project points at it.
+
+Never read each target file and patch it by hand; that is what the edits file and the script are for. Never commit
+an edits file.
 
 The format of the edits file is in the docstring of `scripts/apply_edits.py`.
 

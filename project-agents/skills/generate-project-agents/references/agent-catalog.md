@@ -8,7 +8,7 @@ Model values accepted by Claude Code: `haiku`, `sonnet`, `opus`, `fable`, `inher
 
 **Every generated agent states `model` and `effort`.** An agent without them inherits the session's model and effort, which is often the most expensive setting the user has. Never write `inherit` and never leave either out. Move a role one tier up only on evidence (the user reports missed findings or rework) and record it as an override.
 
-**What each run costs is set here too.** `maxTurns` stops a stuck run: 15 for reviewers and checkers, 30 for the planner and the error-investigator. The report level says when the agent writes its report file (see `agent-contracts.md`): `always`, `on-findings` (the default) or `never`.
+**What each run costs is set here too.** `maxTurns` stops a stuck run: 15 for reviewers and checkers; 50 for the planner and the error-investigator, 80 in workspace mode, where they trace work across repos. The cap is a stop, not a budget: an agent that finishes early costs no more under a higher cap, and the fixed deliver step (`agent-contracts.md`) makes an agent at its cap end with a result. The report level says when the agent writes its report file (see `agent-contracts.md`): `always`, `on-findings` (the default) or `never`.
 
 ## Report-only roles
 
@@ -39,13 +39,13 @@ If the user wants report-only roles to be strictly unable to write (accepting th
 | model | `opus` (offer `fable` if the user wants the strongest available) |
 | effort | `high` |
 | tools | `Read, Grep, Glob, Bash, Write` |
-| maxTurns | `30` |
+| maxTurns | `50` (`80` in workspace mode) |
 | report | `always` |
 | color | `purple` |
 
 Turns a ticket, feature request or bug report into an implementation plan: affected repos/modules and files, approach, risks, test strategy, open questions, and a step list where each step names the agent or the main session that should do it. It does not edit code; `Write` is for its report file. Bash is there for read-only inspection (`git log`, `git diff`, listing build files).
 
-Include in its prompt: the repo map (workspace mode), architecture conventions found in the scan, where tests live and how they run, and the list of the other agents with one line each, so the plan can assign steps to them.
+Include in its prompt: the repo map (workspace mode), architecture conventions found in the scan, where tests live and how they run, and the list of the other agents with one line each, so the plan can assign steps to them. In workspace mode also: when a step changes a package or API that other repos consume, the plan adds a test step in each consuming repo.
 
 ### code-reviewer
 
@@ -109,10 +109,10 @@ Naming: by role (`migration-specialist`); in workspace mode prefix the repo when
 | `migration-specialist` | `sonnet` | `high` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `yellow` |
 | `api-contract-keeper` | `sonnet` | `medium` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `cyan` |
 | `docs-writer` | `haiku` | `low` | `Read, Grep, Glob, Edit, Write` | none | `on-findings` | `pink` |
-| `error-investigator` | `sonnet` | `high` | omit, with `disallowedTools: Edit, NotebookEdit` | `30` | `always` | `red` |
+| `error-investigator` | `sonnet` | `high` | omit, with `disallowedTools: Edit, NotebookEdit` | `50` (`80` in workspace mode) | `always` | `red` |
 | `performance-reviewer` | `sonnet` | `medium` | `Read, Grep, Glob, Bash, Write` | `15` | `on-findings` | `green` |
 
-`tools` is listed for every role and omitted only for an agent that needs connected (MCP) tools, such as the error-investigator with an error tracker. An implementer that must reach an issue tracker is the same case: omit `tools`, add `disallowedTools` for what it must not use, and say why in the proposal. No role sets `permissionMode`, and no role preloads a skill with `skills:` unless every run of the agent needs it.
+`tools` is listed for every role and omitted only for an agent that needs connected (MCP) tools, such as the error-investigator with an error tracker. An implementer that must reach an issue tracker is the same case: omit `tools`, add `disallowedTools` for what it must not use, and say why in the proposal. Such an agent reads connected systems and never writes to them: it gets the fixed boundary and the `Proposed writes:` return line from `agent-contracts.md`, and the main session writes after the user approved each write. That rule is not technically enforced. A project that wants it enforced can give the agent a `PreToolUse` hook on `mcp__.*` that lets only read tools through (by the action in the tool name: get, list, search, read and the like) and sets `"onFailure": "block"`, because a hook that fails otherwise lets the call through. This skill doesn't generate one: the verb list leaks both ways (a dispatcher tool that reads is blocked, a write tool named like a read gets through) and has to be kept up to date per server. No role sets `permissionMode`, and no role preloads a skill with `skills:` unless every run of the agent needs it.
 
 ### `<repo>-implementer`
 

@@ -1,9 +1,9 @@
 ---
 name: feedback
 description: >-
-  Drafts feedback or an idea for the maintainer of the project-agents plugin and, after the user approved the exact
-  text, helps post it as a public GitHub issue. Use when the user wants to report a problem or gap in the plugin or
-  propose an idea for it, or says yes when a run of the plugin offers it.
+  Drafts anonymous feedback or an idea for the project-agents maintainer; posts it as a GitHub issue only after you
+  approved the text.
+disable-model-invocation: true
 ---
 
 # Feedback for the plugin's maintainer
@@ -13,8 +13,9 @@ yet. This skill turns either into an issue the maintainer can act on. The issue 
 mostly about what must *not* go into it.
 
 There are two kinds. An **improvement**: a run of the plugin fell short and the session had to improvise. An
-**idea**: this project has a structure, agent, convention or workflow the plugin could learn from. The skill is used
-when the user asks for it, and when `generate-project-agents` offers it at the end of a run and the user says yes.
+**idea**: this project has a structure, agent, convention or workflow the plugin could learn from. The skill starts
+only when the user types `/project-agents:feedback`: on their own, or after a run of the plugin offered it and they
+said yes.
 
 ## The rules that don't bend
 

@@ -33,6 +33,7 @@ It works on a team this plugin generated and on a hand-built one. It is a guided
 | `omitClaudeMd: true` starts an agent without the user, project and local CLAUDE.md files. Needs Claude Code 2.1.271 or newer | Documented |
 | A subdirectory's CLAUDE.md and matching rules with `paths` still load when the agent works with files there | Documented |
 | `skills:` injects the full text of each listed skill at the agent's start. A skill with `disable-model-invocation: true` can't be preloaded | Documented |
+| A preloaded skill with `paths` in its frontmatter may not arrive: the agent started without it, and the skill left the main session's skill list | Observed in one project; the validator warns |
 | Agent files in `.claude/agents/` are picked up within seconds. A folder loaded with `--add-dir` is not watched: there a new session is needed | Documented |
 | `omitClaudeMd` also drops the rule files without `paths` and the auto-memory index | Observed in one project; step 4 checks it |
 | An `@` import of a `SKILL.md` brings its body into the main session, without the frontmatter | Observed in one project |
@@ -87,7 +88,7 @@ Delegate `streamline` to the helper. It reads CLAUDE.md, the rule files without 
 | Agents that change code: code quality, rules for touched code, test conventions | A code rule skill |
 | Agents that commit or open merge requests: branches, commit messages, review rules | A git rule skill |
 | One agent only | That agent's own prompt, not a skill |
-| Part of the codebase | A rule file with `paths`; it loads when an agent reads a matching file, also with `omitClaudeMd` |
+| Part of the codebase | A rule file with `paths`; it loads when an agent reads a matching file, also with `omitClaudeMd`. Never give a rule skill `paths`: see the table of facts |
 | The main session only: how to delegate, the routing table, the workflow, how to talk to the user, the plugin's managed block | It stays in CLAUDE.md |
 
 **Keep the number of skills small.** One skill when every agent needs the same rules or the team has four agents or fewer; at most three. Each rule skill puts a description into every main session, because a skill that is preloaded must stay model-invocable: no `disable-model-invocation`. Keep that description to one line that keeps Claude from starting it: "Rules for this project's agents, preloaded when they start. Not for the main session." Name the skills `<project-slug>-rules-base`, `-rules-code` and `-rules-git`, or by the project's own naming.
@@ -95,6 +96,8 @@ Delegate `streamline` to the helper. It reads CLAUDE.md, the rule files without 
 **Give each agent its skills by role.** Agents that write code and commit get all of them; reviewers the base and code skills; testers, explorers, planners and checkers the base skill, plus what their work shows they need. An agent that needs nothing from CLAUDE.md at all still gets the base skill.
 
 **Find what would undo the saving.** Every line in `claude.claude_md_references` sends an agent to CLAUDE.md; an agent that follows one reads the whole file. Each gets a new target in the plan: the rule skill's section, or a rule with `paths`. In a generated agent the fixed first step is such a line; step 4 replaces it with the role-skills variant.
+
+**Rules with `paths` that an agent may not trigger.** A rule file with `paths` loads only when the agent reads a matching file. An agent that works from a plan, a diff or a brief may never open one. For each such agent the plan names the scoped rule files its work depends on, and step 4 adds a line to its prompt to read them; the workflow names any further one in the brief.
 
 **Memory.** With `omitClaudeMd` an agent no longer gets the auto-memory index either (observed). What an agent needs from memory, the main session passes in the delegation. The plan adds two lines for the main session to CLAUDE.md, in the language of that file: a rule every agent needs goes into a rule skill, not into CLAUDE.md; and what an agent needs from memory goes into its brief.
 
@@ -181,4 +184,4 @@ Scan once more and give the numbers next to those of step 1: per role what an ag
 - suggest committing, and starting a new session before the next task;
 - to see the effect in tokens: run one comparable task before and after and compare the subagent share in `/usage`.
 
-Offer once, in one line, to draft feedback for the plugin's maintainer when a step did not go by the book, most of all when step 4 showed something this skill's table of facts does not say. Use the `project-agents:feedback` skill; don't offer when `settings.feedback` is `never`.
+Offer once, in one line, to draft feedback for the plugin's maintainer when a step did not go by the book, most of all when step 4 showed something this skill's table of facts does not say. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed); don't offer when `settings.feedback` is `never`.

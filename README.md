@@ -108,7 +108,7 @@ Nothing is written to your project before you approved a proposal.
 | `/project-agents:improve-agents` | "Improve the agents of this project" | After a plugin update: brings your team to the new version and checks what it costs in tokens. Shows findings `I1`, `I2` … with a diff |
 | `/project-agents:improve-agents` (retro) | "Run a retro on this session" | After a finished task: what went well and wrong, whether earlier changes worked, and at most five proposed changes to the agents. Works on a hand-built team too |
 | `/project-agents:streamline-agents` | "Make the agents of this project start lighter" | Measures what every agent start loads, and guides you step by step through moving the rules agents need into skills per role. One agent is converted and checked first |
-| `/project-agents:feedback` | "Send feedback about the project-agents plugin" | Drafts an anonymous improvement or idea for the maintainer. Posts nothing until you approved the exact text |
+| `/project-agents:feedback` | Typed only | Drafts an anonymous improvement or idea for the maintainer. Posts nothing until you approved the exact text. It costs nothing in sessions where you don't type it |
 
 **Follow-ups inside a run**
 
@@ -321,8 +321,9 @@ file instead.
 ## Sharing feedback with the maintainer
 
 The plugin gets better through what real projects show. After a run, Claude may offer, in one line, to draft
-feedback when it had to improvise or when your project does something other projects could use. You can also ask
-for it yourself: "send feedback about the project-agents plugin", or `/project-agents:feedback`.
+feedback when it had to improvise or when your project does something other projects could use. The skill starts
+only when you type `/project-agents:feedback`, after such an offer or whenever you like; that keeps it out of every
+other session.
 
 - There are two kinds: an **improvement** (what fell short and what would fix it) and an **idea** (a structure,
   agent, convention or workflow from your project, described in general terms).
@@ -409,6 +410,11 @@ temp location of the edits file and the validator's checks on role skills are co
 real project: the re-audit, the retro mode of `improve-agents`, and the `streamline-agents` skill as a whole. What Claude Code does with `omitClaudeMd`
 beyond its documentation (unscoped rule files, auto-memory) comes from that one project; the skill checks it on the
 first agent instead of assuming it.
+
+Version 1.9.0 answers six issues from a workspace with a hand-built team: a planner that used up its turns and
+returned nothing, connector writes, tests that share a database, preloaded skills that did not arrive, and the cost
+of the plugin's own skills. The validator's new warnings are covered by tests. Not yet run on a real project: a
+generated planner with the deliver step on a small task, and the load test after an `improve-agents` change.
 
 ## License
 
