@@ -212,7 +212,9 @@ itself.
 
 **Item i, the numbers.** Every subagent starts with the whole CLAUDE.md hierarchy and the unscoped rule files in its
 context, next to its own prompt. Report it as a finding when `always_loaded.chars` is more than twice the median
-agent prompt (`times_median_agent_prompt` above 2), and state the numbers as the scan gives them: the characters per
+prompt of the agents that load it (`times_median_agent_prompt` above 2; `always_loaded.agents_loading` says how
+many do). When no agent loads it (the factor is `null`: every agent sets `omitClaudeMd`), there is no finding and
+no recommendation of `streamline-agents`: the team already has that setup. Otherwise state the numbers as the scan gives them: the characters per
 start, the factor, the files that make up most of it, and the count of agents a typical run starts. Count those
 starts over every place that starts agents: a team may spread them over several skills and their reference files,
 not one workflow skill; name the files you added up. An agent with `omitClaudeMd` does not load these files:

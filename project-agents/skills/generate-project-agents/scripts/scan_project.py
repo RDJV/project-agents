@@ -475,8 +475,9 @@ def rule_files(proj: Path) -> list[Path]:
 
 def always_loaded(proj: Path, agent_details: list[dict]) -> dict:
     """The instruction files that load into the main session and into every subagent start: CLAUDE.md, the
-    rule files without `paths`, and what they import. Set against the agents' own prompts, because a large
-    instruction file is paid for once per agent a run starts."""
+    rule files without `paths`, and what they import. Set against the prompts of the agents that load them
+    (an agent with `omitClaudeMd` does not), because a large instruction file is paid for once per agent a
+    run starts. With no agent loading them, the factor is None: there is nothing to save per start."""
     files: list[dict] = []
     seen: set[Path] = set()
     not_counted: list[str] = []
@@ -511,12 +512,15 @@ def always_loaded(proj: Path, agent_details: list[dict]) -> dict:
         if not (head and re.search(r"^paths\s*:", head.group(1), flags=re.M)):   # scoped rules load on demand
             add(rule, None, 0)
     chars = sum(f["chars"] for f in files)
-    prompts = sorted(a["prompt_chars"] for a in agent_details)
+    loading = [a for a in agent_details if not a["omit_claude_md"]]
+    prompts = sorted(a["prompt_chars"] for a in loading)
     median = prompts[len(prompts) // 2] if prompts else 0
     return {
         "files": sorted(files, key=lambda f: -f["chars"])[:20],
         "chars": chars,
         "approx_tokens": round(chars / 4),              # a rough rule of thumb, not a tokenizer
+        # the agents that start with these files; the others set omitClaudeMd
+        "agents_loading": f"{len(loading)} of {len(agent_details)}",
         "agent_prompt_chars_median": median,
         "times_median_agent_prompt": round(chars / median, 1) if median else None,
         # imports that point outside the project, and files above it or in the user's home, also load
@@ -1106,6 +1110,9 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
     loaded = always_loaded(proj, agent_details)
     for agent in agent_details:
         agent["start_chars"] = start_chars(proj, agent, loaded["chars"])
+    # what agents really start with besides their prompt: these files when loaded, plus preloaded skills
+    starts = sorted(a["start_chars"] for a in agent_details)
+    loaded["start_chars_median"] = starts[len(starts) // 2] if starts else 0
     # Guards first, fixtures and mentions after them, and only then the cap: a lead that reads the team
     # files is never dropped in favour of one that only names them.
     guard_tests.sort(key=lambda g: GUARD_KINDS.index(g["kind"]))

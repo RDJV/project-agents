@@ -15,7 +15,7 @@ mostly about what must *not* go into it.
 There are two kinds. An **improvement**: a run of the plugin fell short and the session had to improvise. An
 **idea**: this project has a structure, agent, convention or workflow the plugin could learn from. The skill starts
 only when the user types `/project-agents:feedback`: on their own, or after a run of the plugin offered it and they
-said yes.
+said yes. The commands below use `python`; on macOS and Linux that is often `python3`.
 
 ## The rules that don't bend
 
@@ -34,15 +34,25 @@ said yes.
 
 ## Steps
 
-1. **Pick the kind.** `improvement`: the skill, the helper or a script fell short. `idea`: something in this project
-   is worth proposing. When a run produced both, write two drafts; one subject per issue keeps them workable.
-2. **Create the draft.**
+1. **Find the subject and pick the kind.** The subject comes from a run of the plugin in this session. When there
+   is none, ask the user in one question what went wrong or what the idea is; don't search the project for it.
+   `improvement`: the skill, the helper or a script fell short. `idea`: something in this project is worth
+   proposing. When a run produced both, write two drafts; one subject per issue keeps them workable.
+2. **Look for an earlier draft, then create one.** Other sessions may have drafted the same subject:
+
+   ```bash
+   python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" list
+   ```
+
+   It shows every draft with its title and state. When one covers this subject, tell the user and work on that one,
+   or add to it, instead of writing a second. Otherwise:
 
    ```bash
    python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" new improvement     # or: new idea
    ```
 
-   It prints the path of a template in the temp directory. Fill every section and remove the `<...>` hints.
+   It prints the path of a template in the temp directory. Fill every section and remove the `<...>` hints. Leave
+   the consent line as `Pending: ...`.
 3. **Write it for the person who will change the plugin.** They have never seen this project.
    - *Improvement:* what the skill did, where it fell short, what you or the user had to work out by hand, then
      numbered requests that each name one change and the reason for it, then how to tell that it works. If you know
@@ -58,17 +68,21 @@ said yes.
 
    Fix every `must fix` line and look at every `check` line. Add `--name <word>` for names the script can't know: the
    company, a client, a product, a colleague. The script is a safety net, not the judge: read the draft once more
-   yourself for anything that would let a stranger recognise the project.
+   yourself for anything that would let a stranger recognise the project. The check also prints a search link for
+   issues on the same subject: give it to the user with the draft.
 5. **Show the user the full text** and say where it would go (the repository from step 6) and that it will be public
    under their own GitHub account. Ask for approval of this text, or for changes. Apply changes and check again.
+   Only after their yes to the exact text, replace the `Pending: ...` line with `The user read this text and approved
+   posting it. Quotes from project files: none.` (or the quotes they approved).
 6. **Hand over the posting.** Only after the yes:
 
    ```bash
    python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" link <draft> [<draft> ...]
    ```
 
-   Pass every approved draft in one call: it prints the repository and, per draft, the title and a prefilled issue
-   link, so the user can submit them one after the other. It also checks whether the GitHub CLI is installed and
+   Pass every approved draft in one call: it refuses a draft whose consent is still pending. It prints the
+   repository and, per draft, the title, issues with the same main words when the GitHub CLI is signed in (compare
+   them with the user before posting), and a prefilled issue link, so the user can submit them one after the other. It also checks whether the GitHub CLI is installed and
    signed in, and prints a `gh issue create` command per draft only when it is.
 
    Offer only what will work. With a `gh` command in the output there are three ways, and the user chooses: open
@@ -76,7 +90,11 @@ said yes.
    it at once under their account; or take the text and decide later. Without one, the script says why (not
    installed, or not signed in): offer the link and the text, mention in one line how to get the CLI working if they
    want that way next time, and never offer to run `gh`. Run a `gh` command only when the user picked that, one
-   draft at a time. Afterwards give them the issue's link.
+   draft at a time. Afterwards give them the issue's link, and record it, so `list` shows the draft as posted:
+
+   ```bash
+   python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" posted <draft> <issue url>
+   ```
 
 ## When there is nothing to send
 

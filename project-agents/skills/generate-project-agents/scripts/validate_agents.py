@@ -19,7 +19,10 @@ the deliver step of report-only agents and the proposed-writes rule of agents th
 
 A project with its own report convention stores it as the manifest setting report_pattern; generated
 agents are then checked against that pattern in place of the default report path. Hand-built agents
-(no version marker) get the frontmatter checks only: the generator contract does not apply to them.
+(no version marker) get the frontmatter checks only: the generator contract does not apply to them. When no
+agent has a marker, the team is hand-built: that is said once, and a CLAUDE.md without the managed block is a
+warning, not an error. The trigger check of a description knows English wording only and skips a description
+in another language.
 
 Exit code 0 when there are no errors (warnings allowed), 1 otherwise. Standard library only.
 """
@@ -42,6 +45,10 @@ EDIT_TOOLS = {"Edit", "MultiEdit", "NotebookEdit"}   # change existing files; Wr
 KNOWN_TOOLS = WRITE_TOOLS | {
     "Read", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "NotebookRead", "Agent", "Task",
     "TodoWrite", "TaskCreate", "TaskUpdate", "LSP", "BashOutput", "KillShell", "Monitor",
+    # also named in deny lists: a team that keeps its agents from loading skills denies Skill
+    "Skill", "AskUserQuestion", "ToolSearch", "SendMessage", "EnterPlanMode", "ExitPlanMode", "EnterWorktree",
+    "ExitWorktree", "TaskGet", "TaskList", "TaskOutput", "TaskStop", "CronCreate", "CronDelete", "CronList",
+    "PowerShell", "ListMcpResourcesTool", "ReadMcpResourceTool", "TeamCreate", "TeamDelete",
 }
 KNOWN_FIELDS = {
     "name", "description", "tools", "disallowedTools", "model", "permissionMode", "maxTurns",
@@ -105,7 +112,7 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
     warnings: list[str] = []
     m = MARKER_RE.search(body)
     if not m:
-        return errors, ["no version marker: contract checks skipped (a hand-built agent, which follows the project's own conventions, or one generated before skill 1.2 that needs a rebuild)"]
+        return errors, [NO_MARKER]
     if body.lstrip().find(m.group(0)) != 0:
         errors.append("the version marker must be the first line under the frontmatter")
     if m.group(1) != name:
@@ -241,7 +248,20 @@ def strip_fences(text: str) -> str:
 SETTINGS: dict = {}   # agent name -> frontmatter, filled while validating
 PROJECT_SETTINGS: dict = {}   # the manifest's settings (report_pattern, language, versioning ...)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-TRIGGER_RE = re.compile(r"\b(use|used|invoke|delegate)\b.*\b(when|after|before|whenever|for)\b|proactively", re.I | re.S)
+TRIGGER_RE = re.compile(r"\b(use|used|invoke|delegate)\b.*\b(when|after|before|whenever|for)\b|proactively"
+                        r"|\b(started|invoked|called|run)\s+(only\s+)?by\b|\bonly\s+by\b|\b(do\s+not|don't|never)\s+start",
+                        re.I | re.S)
+# Common English words: a description with few of them is in another language, and the trigger check,
+# which knows English wording only, leaves it to the audit.
+ENGLISH_WORDS = {"the", "a", "an", "and", "or", "to", "of", "for", "when", "use", "on", "with", "this", "which",
+                 "that", "it", "by", "after", "before", "not", "only", "from", "any", "are", "its"}
+NO_MARKER = ("no version marker: contract checks skipped (a hand-built agent, which follows the project's own "
+             "conventions, or one generated before skill 1.2 that needs a rebuild)")
+
+
+def reads_as_english(text: str) -> bool:
+    words = re.findall(r"[a-z']+", text.lower())
+    return not words or sum(w in ENGLISH_WORDS for w in words) / len(words) >= 0.1
 BLOCK_INDICATORS = (">", ">-", "|", "|-", ">+", "|+")
 
 
@@ -354,7 +374,7 @@ def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
         if len(desc) > DESCRIPTION_MAX:
             warnings.append(f"description is {len(desc)} characters; it loads into every session, so keep it to "
                             f"about {DESCRIPTION_MAX} and move detail into the prompt")
-        if not TRIGGER_RE.search(desc):
+        if not TRIGGER_RE.search(desc) and reads_as_english(desc):
             warnings.append("description doesn't say when to use the agent (e.g. 'Use proactively when ...')")
 
     model = fm.get("model")
@@ -475,7 +495,7 @@ def check_agent_table(text: str, agent_names: list[str], where: str) -> tuple[li
     return errors, warnings
 
 
-def validate_claude_md(path: Path, agent_names: list[str]) -> tuple[list[str], list[str]]:
+def validate_claude_md(path: Path, agent_names: list[str], hand_built: bool = False) -> tuple[list[str], list[str]]:
     text = path.read_text(encoding="utf-8", errors="replace")
     begin, end = "<!-- BEGIN generate-project-agents -->", "<!-- END generate-project-agents -->"
     size = []
@@ -484,6 +504,8 @@ def validate_claude_md(path: Path, agent_names: list[str]) -> tuple[list[str], l
         size.append(f"{lines} lines; CLAUDE.md loads into every session and every agent, so aim for under "
                     f"{CLAUDE_MD_MAX} and move workflow detail into a skill")
     if begin not in text or end not in text:
+        if hand_built:   # a hand-built team has no managed block of this plugin, and needs none
+            return [], size + ["no managed block (expected for a hand-built team)"]
         return ["no managed block"], size
     block = text[text.index(begin):text.index(end)]
     agent_names = [a for a in agent_names if a != HELPER]
@@ -569,8 +591,12 @@ def main(argv: list[str]) -> int:
 
     names: dict = {}
     total = 0
+    hand_built = not any(MARKER_RE.search(f.read_text(encoding="utf-8", errors="replace")) for f in files)
+    if hand_built:
+        print("Hand-built team: no agent has a version marker, so the contract checks are skipped for all of them.")
     for f in files:
-        total += report(f, *validate_agent(f, names))
+        errors, warnings = validate_agent(f, names)
+        total += report(f, errors, [w for w in warnings if not (hand_built and w == NO_MARKER)])
     if skill is not None:
         if not skill.is_file():
             print(f"ERROR {skill}: not found")
@@ -580,7 +606,7 @@ def main(argv: list[str]) -> int:
         if not md.is_file():
             print(f"ERROR {md}: not found")
             return 1
-        total += report(md, *validate_claude_md(md, sorted(names)))
+        total += report(md, *validate_claude_md(md, sorted(names), hand_built))
     if manifest is not None and manifest.is_file():
         total += report(manifest, *validate_decisions(manifest, sorted(names)))
     print(f"\n{len(files)} agent file(s){' + 1 skill' if skill else ''}, {total} error(s).")

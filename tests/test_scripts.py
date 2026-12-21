@@ -539,15 +539,88 @@ The user read this text and approved posting it. Quotes from project files: none
                 fake = bin_dir / "gh"
                 fake.write_text(f"#!/bin/sh\nexit {gh}\n", encoding="ascii")
                 fake.chmod(0o755)
-        env = dict(os.environ, PATH=str(bin_dir))
+        # drafts go to an empty temp directory of the test's own, never to the real one
+        env = dict(os.environ, PATH=str(bin_dir), TMP=str(self.temp_dir()), TEMP=str(self.temp_dir()),
+                   TMPDIR=str(self.temp_dir()))
         return subprocess.run([sys.executable, str(self.SCRIPT), *map(str, args)],
                               capture_output=True, text=True, encoding="utf-8", env=env, cwd=str(bin_dir))
+
+    def temp_dir(self) -> Path:
+        folder = self.root.parent / f"{self.root.name}-tmp"
+        if not folder.is_dir():
+            import shutil
+            folder.mkdir()
+            self.addCleanup(shutil.rmtree, folder, True)
+        return folder
 
     def draft(self, text: str) -> Path:
         path = self.root.parent / f"{self.root.name}-draft.md"
         path.write_text(text, encoding="utf-8")
-        self.addCleanup(lambda: [p.unlink() for p in (path, path.with_name(path.stem + ".body.md")) if p.exists()])
+        self.addCleanup(lambda: [p.unlink() for p in (path, path.with_name(path.stem + ".body.md"),
+                                                      path.with_name(path.stem + ".state.json")) if p.exists()])
         return path
+
+    def new_draft(self, kind: str = "improvement") -> Path:
+        result = self.feedback("new", kind)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return Path(next(line for line in result.stdout.splitlines() if line.startswith("Draft: "))[7:])
+
+    def test_a_new_draft_waits_for_consent_and_link_refuses_it_until_then(self):
+        draft = self.new_draft()
+        self.assertIn("Pending: the user has not approved this text yet.", draft.read_text(encoding="utf-8"))
+        self.assertNotIn("approved posting it", draft.read_text(encoding="utf-8"))
+        pending = self.CLEAN.replace("The user read this text and approved posting it. Quotes from project files: none.",
+                                     "Pending: the user has not approved this text yet.")
+        self.assertNotEqual(pending, self.CLEAN)
+        draft.write_text(pending, encoding="utf-8")
+        check = self.feedback("check", draft)
+        self.assertEqual(check.returncode, 0, check.stdout)
+        self.assertIn("consent:  pending", check.stdout)
+        self.assertIn("issues?q=is%3Aissue+Scanner+misses+migration+folder", check.stdout)
+        refused = self.feedback("link", draft)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("consent is still pending", refused.stdout)
+        self.assertNotIn("issues/new?", refused.stdout)
+
+    def test_list_shows_each_draft_with_its_state(self):
+        template = self.new_draft("idea")
+        approved = self.new_draft()
+        approved.write_text(self.CLEAN.replace("1.5.0", "1.10.0"), encoding="utf-8")
+        old = self.temp_dir() / "project-agents" / "feedback-improvement-20261201-090000.md"
+        old.write_text(self.CLEAN, encoding="utf-8")
+        listed = self.feedback("list").stdout
+        self.assertIn("template, not filled", listed)
+        self.assertIn("approved, not linked", listed)
+        self.assertIn("old format: approval unknown", listed)
+        self.assertIn("[feedback] Scanner misses a migration folder", listed)
+        self.assertEqual(self.feedback("link", approved, gh=None).returncode, 0)
+        self.assertIn("linked ", self.feedback("list").stdout)
+        repo_issue = "https://github.com/RDJV/project-agents/issues/42"
+        self.assertEqual(self.feedback("posted", approved, "https://example.com/x").returncode, 2)
+        self.assertEqual(self.feedback("posted", approved, repo_issue).returncode, 0)
+        self.assertIn(f"posted {repo_issue}", self.feedback("list").stdout)
+        self.assertTrue(template.exists())
+
+    def test_new_removes_unfilled_templates_older_than_a_day(self):
+        import os
+        stale, fresh = self.new_draft(), self.new_draft("idea")
+        filled = self.temp_dir() / "project-agents" / "feedback-improvement-20261101-090000.md"
+        filled.write_text(self.CLEAN, encoding="utf-8")
+        two_days = __import__("time").time() - 2 * 24 * 3600
+        for path in (stale, filled):
+            os.utime(path, (two_days, two_days))
+        result = self.feedback("new", "improvement")
+        self.assertIn("Removed 1 unfilled template(s)", result.stdout)
+        # the new draft may take the removed one's name when both fall in the same second
+        self.assertEqual(len(list(stale.parent.glob("*.md"))), 3)
+        self.assertTrue(fresh.exists())
+        self.assertTrue(filled.exists())
+
+    def test_the_skill_lists_drafts_first_and_records_consent_and_posting(self):
+        skill = (PLUGIN / "skills" / "feedback" / "SKILL.md").read_text(encoding="utf-8")
+        for needle in ("feedback.py\" list", "ask the user in one question", "`python3`", "Pending: ...",
+                       "feedback.py\" posted <draft> <issue url>"):
+            self.assertIn(needle, skill)
 
     def test_new_draft_is_written_outside_the_project(self):
         fixtures.dutch_team(self.root)
@@ -615,6 +688,12 @@ The user read this text and approved posting it. Quotes from project files: none
         self.assertIn("Title: [idea] A guard test for versions", result.stdout)
         self.assertEqual(result.stdout.count("/issues/new?title="), 2)
         self.assertEqual(self.feedback("link", first, self.root / "bestaat-niet.md").returncode, 1)
+
+    def test_link_names_issues_with_the_same_words_when_the_cli_is_signed_in(self):
+        result = self.feedback("link", self.draft(self.CLEAN))
+        self.assertIn("No issue in the repository shares the main words of this title.", result.stdout)
+        result = self.feedback("link", self.draft(self.CLEAN), gh=None)
+        self.assertIn("issues?q=is%3Aissue+Scanner", result.stdout)
 
     def test_feedback_can_be_switched_off_per_project(self):
         self.assertEqual(run("manifest.py", "setting", self.root, "feedback=never").returncode, 0)
@@ -1567,6 +1646,95 @@ class BlocksOf19(TempProject):
         for needle in ("or with no report at all", "Deliver now", "`Proposed writes:`", "One approval covers one write",
                        "At most one agent at a time, you included, runs tests"):
             self.assertIn(needle, template)
+
+
+class HandBuiltTeam(TempProject):
+    """Feedback from the field (issues 19 and 21): a hand-built team whose agents set omitClaudeMd, preload rule
+    skills and deny the Skill tool. The validator and the scan must not flag what is deliberate there."""
+
+    BODY = ("Je bekijkt de wijziging en meldt wat niet klopt. Je wijzigt zelf geen bestanden en je raadt niet als "
+            "er informatie ontbreekt.\n") * 3
+
+    def agent(self, name: str, description: str, omit: bool = True, extra: str = "") -> None:
+        fixtures.write(self.root, f".claude/agents/{name}.md",
+                       f"---\nname: {name}\ndescription: >-\n  {description}\nmodel: sonnet\neffort: low\n"
+                       f"maxTurns: 15\ndisallowedTools: Edit, Write, Skill, AskUserQuestion\n"
+                       + ("omitClaudeMd: true\nskills: team-base\n" if omit else "") + extra + "---\n\n" + self.BODY)
+
+    def setUp(self):
+        super().setUp()
+        fixtures.write(self.root, ".claude/skills/team-base/SKILL.md",
+                       "---\nname: team-base\ndescription: Preloaded by agents; not for the main session.\n---\n\n"
+                       "# Rules\n\nStay in your own files.\n")
+        fixtures.write(self.root, "CLAUDE.md", "# Project\n\n@.claude/skills/team-base/SKILL.md\n\n"
+                       + "Every change gets a test and a line in the changelog.\n" * 60)
+        self.agent("reviewer", "Reviews the diff for security problems. Started only by the review skill, which "
+                               "picks and briefs it; do not start it directly.")
+        self.agent("planner", "Plant wijzigingen over meerdere repositories. Gebruik proactief wanneer een ticket "
+                              "meer dan een repository raakt.")
+
+    def validate(self, *extra) -> subprocess.CompletedProcess:
+        return run("validate_agents.py", self.root / ".claude" / "agents", *extra)
+
+    def test_deliberate_choices_give_no_warning(self):
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("not a known built-in tool", result.stdout)
+        self.assertNotIn("doesn't say when to use", result.stdout)
+        self.assertEqual(result.stdout.count("Hand-built team"), 1)
+        self.assertNotIn("no version marker", result.stdout)
+
+    def test_an_english_description_without_a_trigger_still_warns(self):
+        self.agent("checker", "Checks PHP controllers and services for security issues in the request handling.")
+        result = self.validate()
+        self.assertEqual(result.stdout.count("doesn't say when to use"), 1)
+        self.agent("checker", "Checks PHP controllers.", extra="tools: Read, Skil\n")
+        self.assertIn("'Skil' is not a known built-in tool", self.validate().stdout)
+
+    def test_a_claude_md_without_a_managed_block_is_no_error_for_a_hand_built_team(self):
+        result = self.validate("--claude-md", self.root / "CLAUDE.md")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no managed block (expected for a hand-built team)", result.stdout)
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", fixtures.current_agent())
+        result = self.validate("--claude-md", self.root / "CLAUDE.md")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("error:   no managed block", result.stdout)
+
+    def test_the_start_factor_counts_only_agents_that_load_claude_md(self):
+        loaded = scan(self.root)["projects"][0]["claude"]["always_loaded"]
+        self.assertEqual(loaded["agents_loading"], "0 of 2")
+        self.assertIsNone(loaded["times_median_agent_prompt"])
+        self.assertGreater(loaded["start_chars_median"], 0)
+        self.agent("tester", "Use proactively when tests must be written for a change.", omit=False)
+        claude = scan(self.root)["projects"][0]["claude"]
+        loaded = claude["always_loaded"]
+        tester = next(a for a in claude["agent_details"] if a["name"] == "tester")
+        self.assertEqual(loaded["agents_loading"], "1 of 3")
+        self.assertEqual(loaded["agent_prompt_chars_median"], tester["prompt_chars"])
+        self.assertGreater(loaded["times_median_agent_prompt"], 2)
+
+    def test_the_readme_chart_names_the_real_commands(self):
+        import re
+        readme = (PLUGIN.parent / "README.md").read_text(encoding="utf-8")
+        charts = re.findall(r"```mermaid\n(.*?)```", readme, flags=re.S)
+        self.assertEqual(len(charts), 1)
+        named = set(re.findall(r"/project-agents:([a-z-]+)", charts[0]))
+        skills = {p.name for p in (PLUGIN / "skills").iterdir() if (p / "SKILL.md").is_file()}
+        self.assertEqual(named, skills)
+        self.assertIn("claude plugin update project-agents@project-agents-marketplace", charts[0])
+        self.assertNotRegex(charts[0], r"(?m)^\s*(end|subgraph loop)\b(?!\s*$)")
+
+    def test_the_skills_guard_the_factor_and_name_the_routes(self):
+        improve = (PLUGIN / "skills" / "improve-agents" / "SKILL.md").read_text(encoding="utf-8")
+        for needle in ("the first is the root", "`null` when every agent sets `omitClaudeMd`",
+                       "has no `bump`: take each changed agent's `version` and `version_line`",
+                       "type `/project-agents:feedback`"):
+            self.assertIn(needle, improve)
+        existing = (SCRIPTS.parent / "references" / "existing-team.md").read_text(encoding="utf-8")
+        self.assertIn("no recommendation of `streamline-agents`", existing)
+        for skill in ("streamline-agents", "generate-project-agents"):
+            text = (PLUGIN / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("is `null` when every agent", text.replace("(`null` when every agent", "is `null` when every agent"))
 
 
 if __name__ == "__main__":

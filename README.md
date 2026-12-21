@@ -93,6 +93,46 @@ If it is already installed for your user, set `"project-agents@project-agents-ma
 `enabledPlugins` in `~/.claude/settings.json` and `true` in the project's `.claude/settings.local.json`: the local
 setting wins over the project's, and the project's over the user's.
 
+## How it fits together
+
+The left part is your project: you set up a team once, use it every day, and tune it after a task. The right part is
+the feedback loop: what a run in your project shows reaches the maintainer as an issue, comes back as a new plugin
+version, and reaches your team once you update and run `improve-agents`. Dashed arrows are optional.
+
+```mermaid
+flowchart TD
+    subgraph project["Your project"]
+        install["Install the plugin once<br/>/plugin install project-agents@project-agents-marketplace"]
+        generate["/project-agents:generate-project-agents<br/>scan, proposal, your approval"]
+        team["The team: agents, a block in CLAUDE.md<br/>and the /#lt;project#gt;-workflow skill"]
+        work["Daily work<br/>/#lt;project#gt;-workflow: plan, approve, build, review"]
+        improve["/project-agents:improve-agents<br/>retro on a session, or a token audit"]
+        streamline["/project-agents:streamline-agents<br/>each agent loads only the rules of its role"]
+        install --> generate --> team --> work
+        work -->|"after a task"| improve
+        improve -->|"changes you approved"| team
+        team -.->|"agents start heavy"| streamline
+        streamline -.-> team
+    end
+
+    subgraph feedbackLoop["Feedback loop"]
+        feedback["/project-agents:feedback<br/>anonymous draft, posted only after your yes"]
+        issue["GitHub issue<br/>[feedback] or [idea]"]
+        maintainer["Maintainer weighs it<br/>plan, change, tests"]
+        release["New plugin version<br/>CHANGELOG.md says what changed"]
+        feedback --> issue --> maintainer --> release
+    end
+
+    generate -.->|"a run fell short"| feedback
+    improve -.->|"a run fell short"| feedback
+    release --> update["You update the plugin<br/>claude plugin update project-agents@project-agents-marketplace<br/>then start a new session"]
+    update -->|"/project-agents:improve-agents<br/>brings the team to the new version"| team
+```
+
+Updating is up to you: an installed plugin does not change by itself. After an update, `improve-agents` reads the
+"Generated teams" part of the changelog and proposes only what applies to your team; a release that changes
+nothing there needs no step in your project.
+
 ## Commands
 
 Everything works by asking in plain words; the slash commands do the same and are there when you want to be explicit.
@@ -329,9 +369,13 @@ other session.
   agent, convention or workflow from your project, described in general terms).
 - Your project stays anonymous. The draft names no project, company or person, and holds no paths, ticket keys or
   copied files. A script checks the draft for exactly those things.
-- Nothing is sent without you. You read the full text and approve it. Then you choose: open a prefilled issue in
-  your browser and submit it yourself, let Claude post it with the GitHub CLI under your account, or keep the text.
-  The GitHub CLI is offered only when it is installed and signed in; several drafts each get their own link.
+- Nothing is sent without you. You read the full text and approve it; until then the draft says its consent is
+  pending, and no link is made for it. Then you choose: open a prefilled issue in your browser and submit it
+  yourself, let Claude post it with the GitHub CLI under your account, or keep the text. The GitHub CLI is offered
+  only when it is installed and signed in; several drafts each get their own link.
+- No double reports. Drafts stay in your temp folder, and `feedback.py list` shows each one with its state
+  (unfinished, waiting for your approval, approved, linked, posted), so a second session sees what a first one
+  already wrote. Before posting, Claude shows existing issues with the same main words.
 - The issue is public, in [this repository's issues](https://github.com/RDJV/project-agents/issues).
 - Posting needs a GitHub account, and the issue appears under that account's name. The text is anonymous; the
   sender is not.
@@ -359,6 +403,7 @@ noted. The scan asks git which instruction files it does not track (`git ls-file
 | `python …/scripts/manifest.py setting . helper_model=sonnet` | Runs the helper's audit, edits and improve tasks on a cheaper model in this project. **Writes** the manifest |
 | `python …/scripts/validate_agents.py .claude/agents --claude-md CLAUDE.md` | Checks the agent files and the table in `CLAUDE.md`: errors, and warnings about cost |
 | `python …/scripts/claude_md_block.py show CLAUDE.md` | Prints the block the plugin manages in `CLAUDE.md` |
+| `python project-agents/skills/feedback/scripts/feedback.py list` | Lists your feedback drafts in the temp folder, newest first, with title and state |
 | `python …/scripts/apply_edits.py . <edits file> --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |
 
 ## Releasing a change
@@ -415,6 +460,12 @@ Version 1.9.0 answers six issues from a workspace with a hand-built team: a plan
 returned nothing, connector writes, tests that share a database, preloaded skills that did not arrive, and the cost
 of the plugin's own skills. The validator's new warnings are covered by tests. Not yet run on a real project: a
 generated planner with the deliver step on a small task, and the load test after an `improve-agents` change.
+
+Version 1.10.0 answers three issues from an audit of a hand-built team that already gets its rules from preloaded
+skills: false validator warnings (`Skill` in a deny list, a description in Dutch, an agent started only by a
+skill), a start factor that counted CLAUDE.md for agents that don't load it, no version route for a team without a
+manifest, and feedback drafts that two sessions wrote on the same subject without knowing it. All of it is
+covered by tests; the version route for a team without a manifest has not yet run on a real project.
 
 ## License
 

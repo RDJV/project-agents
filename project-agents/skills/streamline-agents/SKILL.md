@@ -55,7 +55,7 @@ claude --version
 
 Read from the root entry of the scan:
 
-- `claude.always_loaded`: the characters every agent start loads, the files that make them up, and `times_median_agent_prompt`;
+- `claude.always_loaded`: the characters every agent start loads, the files that make them up, `agents_loading`, and `times_median_agent_prompt` over those agents (`null` when every agent already sets `omitClaudeMd`: the conversion is done, so say that and stop);
 - `claude.agent_details`: per agent `prompt_chars`, `start_chars` (what it loads besides its own prompt), `omit_claude_md` and `skills`;
 - `claude.descriptions`: what every main session pays for descriptions; each rule skill adds one;
 - `claude.claude_md_references`: lines in agents, skills and rule files that send the reader to CLAUDE.md;
