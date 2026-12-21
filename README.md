@@ -37,16 +37,7 @@ lighter".
 | `tests/` | Tests for the scripts; not part of the installed plugin |
 | `.claude/skills/process-feedback/` | For the maintainer: turns feedback issues into a reviewed plan; not part of the plugin |
 
-## Try it locally
-
-```bash
-claude --plugin-dir ./project-agents
-```
-
-Then, in the project you want agents for, ask: "Set up an agent team for this project."
-The skill is also available as `/project-agents:generate-project-agents`.
-
-## Install from this repository
+## Install
 
 Inside a Claude Code session:
 
@@ -64,7 +55,8 @@ claude plugin marketplace add RDJV/project-agents
 claude plugin install project-agents@project-agents-marketplace
 ```
 
-Start a new session afterwards. The skill is then available as `/project-agents:generate-project-agents`.
+Start a new session afterwards. Then, in the project you want agents for, ask "Set up an agent team for this
+project", or type `/project-agents:generate-project-agents`.
 
 To enable it for everyone who works in a project, add this to that project's `.claude/settings.json`:
 
@@ -406,9 +398,21 @@ noted. The scan asks git which instruction files it does not track (`git ls-file
 | `python project-agents/skills/feedback/scripts/feedback.py list` | Lists your feedback drafts in the temp folder, newest first, with title and state |
 | `python …/scripts/apply_edits.py . <edits file> --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |
 
+## Trying a change before a release (maintainer)
+
+To run the plugin from a clone of this repository, without installing it:
+
+```bash
+claude --plugin-dir ./project-agents
+```
+
+That session uses your working copy, also when an installed version of the plugin exists. Ask "Set up an agent team
+for this project", or type `/project-agents:generate-project-agents`. `claude --plugin-dir ./project-agents plugin
+details project-agents` shows what the working copy loads, always-on and per skill.
+
 ## Releasing a change
 
-1. Change the skill or the helper agent.
+1. Change the skill or the helper agent. Try it with `--plugin-dir` (above) when the change is more than text.
 2. Raise `version` in `project-agents/.claude-plugin/plugin.json`. If the helper agent changed, raise the version in
    its marker line and in its `Agent:` report line as well.
 3. Add a section for the version to `project-agents/CHANGELOG.md`. Put everything that changes the files written
