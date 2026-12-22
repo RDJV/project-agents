@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/team_status.py\" --hook || python \"${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/team_status.py\" --hook || exit 0",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/team_status.py\" --hook; python \"${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/team_status.py\" --hook --unless python3; exit 0",
             "timeout": 10
           }
         ]

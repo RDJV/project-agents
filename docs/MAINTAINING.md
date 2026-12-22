@@ -11,6 +11,7 @@ For whoever changes the plugin. Users of the plugin need only the [README](../RE
 | `project-agents/skills/generate-project-agents/` | The skill: `SKILL.md`, `references/`, `scripts/` |
 | `project-agents/skills/improve-agents/` | The skill that upgrades an existing team after a plugin update, audits its token use, and runs a retro on a finished session |
 | `project-agents/skills/streamline-agents/` | The skill that guides you through role skills: each agent starts with only the rules of its role |
+| `project-agents/skills/choose-models/` | The skill that lets the user choose model and effort per agent; `references/models.json` holds the model facts and the advice per role |
 | `project-agents/skills/status/` | The typed-only skill that shows the state of a team on one screen |
 | `project-agents/hooks/hooks.json` | The `SessionStart` hook: one line when a team is behind the plugin, silent otherwise |
 | `project-agents/evals/` | Cases for `claude plugin eval`: whether a skill starts on a plain request and stops before it writes |
@@ -77,6 +78,14 @@ Linux or WSL2 only. The README in the evals folder has the commands and what eac
 6. Run `claude plugin validate .` and `python project-agents/skills/generate-project-agents/scripts/validate_agents.py project-agents/agents/agent-team-builder.md`.
 7. Commit and push.
 
+## When a new Claude model comes out
+
+The `choose-models` skill reads the documentation on every run, so users see a new model without a release. The
+bundled facts are its fallback, and `status` uses them. With the next release, update `facts` in
+`project-agents/skills/choose-models/references/models.json` (values from the pages under `sources`, then `checked`),
+and read `roles` again: does the advice still hold for the new model? A changed default goes into
+`agent-catalog.md`, the table in `improve-agents` and the README as well; a test compares the first two with the file.
+
 ## Processing feedback
 
 Feedback arrives as issues titled `[feedback] …` or `[idea] …`. In a Claude Code session in this repository, ask
@@ -137,3 +146,16 @@ always-on. The seven trigger cases of the evals pass on Haiku.
 Not yet run: the two flow cases of the evals (they need an OS sandbox, which native Windows lacks), the hook on
 macOS, Linux and Windows without Git Bash, the CI workflow itself, the usage report against logs of another Claude
 Code version than 2.1.346, and the one approval screen and the removal route in a real session.
+
+Version 1.12.0 adds the `choose-models` skill and `agent_models.py`. The script is covered by tests and was tried on
+two sample teams, a generated one and a hand-built one. The model facts were read from Anthropic's documentation on
+2026-12-22. Not yet run: the skill as a whole in a real session, its trigger case in the evals, and a session on
+Amazon Bedrock, Google Cloud or Microsoft Foundry.
+
+1.12.0 also repairs the notice at session start for Windows without Git Bash, where the command of 1.11.0 did not
+parse. A test runs the hook command through the shells of the platform it runs on: Windows PowerShell 5.1 and Git
+Bash on Windows, `sh` elsewhere. Seen in real headless sessions on Windows (Claude Code 2.1.346): one notice in
+the default shell, one with the hook set to PowerShell, and one with PowerShell when the first interpreter name
+does not exist. The tests pass on Windows (Python 3.13), on Ubuntu with only `python3` (3.12) and in a container
+with both names (3.8). Not run: a Windows machine that really has no Git Bash, where Claude Code picks PowerShell
+by itself, and the hook in a real session on macOS or Linux.

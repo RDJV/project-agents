@@ -1394,7 +1394,8 @@ class PluginFiles(unittest.TestCase):
         """They load into every session of every project where the plugin is enabled."""
         from validate_agents import parse_frontmatter
         files = [PLUGIN / "skills" / name / "SKILL.md" for name in ("generate-project-agents", "improve-agents",
-                                                                    "streamline-agents", "feedback", "status")]
+                                                                    "streamline-agents", "choose-models", "feedback",
+                                                                    "status")]
         self.assertEqual(sorted(f.parent.name for f in files), sorted(p.name for p in (PLUGIN / "skills").iterdir()))
         files.append(PLUGIN / "agents" / "agent-team-builder.md")
         heads = {f.parent.name + "/" + f.name: parse_frontmatter(f.read_text(encoding="utf-8"))[0] for f in files}
@@ -1404,7 +1405,7 @@ class PluginFiles(unittest.TestCase):
         loaded = {name: len(head["description"]) for name, head in heads.items()
                   if str(head.get("disable-model-invocation") or "").lower() != "true"}
         self.assertEqual(sorted(set(heads) - set(loaded)), ["feedback/SKILL.md", "status/SKILL.md"])
-        self.assertLessEqual(sum(loaded.values()), 1150, loaded)
+        self.assertLessEqual(sum(loaded.values()), 1350, loaded)
 
     def test_audit_reference_and_helper_agree_on_the_checklist_and_the_edits_file(self):
         reference = (SCRIPTS.parent / "references" / "existing-team.md").read_text(encoding="utf-8")
@@ -1978,7 +1979,61 @@ class TeamStatus(TempProject):
         self.assertEqual(len(paths), 1)
         self.assertTrue((PLUGIN / paths.pop()).is_file())
         self.assertIn("--hook", command)
-        self.assertTrue(command.rstrip().endswith("|| exit 0"), "a missing Python must not fail a session start")
+        self.assertTrue(command.rstrip().endswith("; exit 0"), "a missing Python must not fail a session start")
+        self.assertNotRegex(command, r"\|\||&&", "Windows PowerShell 5.1 runs the hook where Git Bash is absent")
+        first, second = command.split(";")[:2]
+        self.assertTrue(first.startswith("python3 ") and "--unless" not in first)
+        self.assertTrue(second.strip().startswith("python ") and second.rstrip().endswith("--unless python3"))
+
+    def test_the_second_try_of_the_hook_is_silent_only_when_the_first_could_run(self):
+        import os
+        self.set_team_version("1.5.0")
+        payload = json.dumps({"cwd": str(self.root), "source": "startup"})
+
+        def second_try(first_name) -> str:
+            result = run_with("team_status.py", "--hook", "--unless", first_name, stdin=payload)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            return result.stdout.strip()
+
+        self.assertEqual(second_try(sys.executable), "", "the first try gave the notice")
+        self.assertIn("systemMessage", second_try("no-such-python-anywhere"))
+        # the Microsoft Store placeholder: a program by that name exists and runs nothing
+        if os.name == "nt":
+            placeholder = fixtures.write(self.root, "bin/python3.cmd", "@exit /b 9009\r\n")
+        else:
+            placeholder = fixtures.write(self.root, "bin/python3", "#!/bin/sh\nexit 1\n")
+            placeholder.chmod(0o755)
+        self.assertIn("systemMessage", second_try(placeholder))
+        self.assertEqual(run("manifest.py", "setting", self.root, "update_notice=never").returncode, 0)
+        self.assertEqual(second_try("no-such-python-anywhere"), "")
+
+    def test_the_hook_command_gives_one_notice_in_the_shells_of_this_platform(self):
+        """The command as Claude Code runs it: bash, or Windows PowerShell where Git Bash is absent."""
+        import os
+        import shutil
+        self.set_team_version("1.5.0")
+        hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        command = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        payload = json.dumps({"cwd": str(self.root), "source": "startup"})
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root))
+        shells = []
+        if os.name == "nt":
+            shells.append((["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"], str(PLUGIN.resolve())))
+            git = shutil.which("git")   # not `bash` from the path: on Windows that can be the one of WSL
+            bash = Path(git).resolve().parent.parent / "bin" / "bash.exe" if git else None
+            if bash and bash.is_file():
+                shells.append(([str(bash), "-c"], PLUGIN.resolve().as_posix()))
+        else:
+            shells.append((["sh", "-c"], PLUGIN.resolve().as_posix()))
+        for shell, plugin_root in shells:
+            with self.subTest(shell=shell[0]):
+                result = subprocess.run([*shell, command.replace("${CLAUDE_PLUGIN_ROOT}", plugin_root)],
+                                        capture_output=True, text=True, encoding="utf-8", input=payload, env=env,
+                                        cwd=self.root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = [line for line in result.stdout.splitlines() if line.strip()]
+                self.assertEqual(len(lines), 1, result.stdout + result.stderr)
+                self.assertIn("matches plugin 1.5.0;", json.loads(lines[0])["systemMessage"])
 
 
 class UsageReport(TempProject):
@@ -2072,6 +2127,221 @@ class UsageReport(TempProject):
         self.assertIn("No session logs found", missing.stdout)
 
 
+class AgentModels(TempProject):
+    """The model and effort per agent: what is shown, and that a choice lands in every file that has to agree."""
+
+    SETTINGS = ("AI_AGENT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL",
+                "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL")
+
+    def setUp(self):
+        super().setUp()
+        self.team = fixtures.generated_team(self.root)
+        self.manifest = self.root / ".claude" / "generate-project-agents.json"
+
+    def record(self):
+        result = run("manifest.py", "record", self.root, ".claude/agents/*.md", ".claude/skills/shop-workflow/SKILL.md",
+                     "CLAUDE.md")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def models(self, *args, **extra) -> subprocess.CompletedProcess:
+        """Without this machine's own settings, and with an empty user folder."""
+        import os
+        env = {k: v for k, v in os.environ.items() if k not in self.SETTINGS}
+        env.update({"CLAUDE_CONFIG_DIR": str(self.root / "no-user-settings"), **extra})
+        return subprocess.run([sys.executable, str(SCRIPTS / "agent_models.py"), *map(str, args)],
+                              capture_output=True, text=True, encoding="utf-8", env=env)
+
+    def show(self, *args, **extra) -> dict:
+        result = self.models("show", self.root, "--json", *args, **extra)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def agent(self, name: str, **kwargs) -> Path:
+        return fixtures.write(self.root, f".claude/agents/{name}.md", fixtures.current_agent(name, **kwargs))
+
+    def test_an_alias_gives_what_the_claude_code_version_knows(self):
+        self.agent("planner", model="opus", effort="high")
+        for version, model in (("2.1.354", "claude-opus-5-6"), ("2.1.353", "claude-opus-5-5"),
+                               ("2.1.219", "claude-opus-5"), ("2.1.100", None)):
+            planner = next(a for a in self.show("--claude-version", version)["agents"] if a["name"] == "planner")
+            self.assertEqual(planner["runs_as"], model, version)
+            self.assertEqual(any("update Claude Code to 2.1.354" in n for n in planner["notes"]),
+                             version != "2.1.354", version)
+            self.assertTrue(planner["follows_advice"])
+        self.assertEqual(self.show(AI_AGENT="claude-code_2-1-355_agent")["claude_code"], "2.1.355")
+        self.assertIsNone(self.show()["claude_code"])
+
+    def test_fixed_ids_are_judged_by_version(self):
+        import agent_models
+        facts = agent_models.load_knowledge()["facts"]
+        for model, state in (("claude-opus-5-5", "older"), ("claude-opus-5", "older"), ("claude-opus-5-6", None),
+                             ("claude-opus-6", None), ("claude-sonnet-4-5-20250929", "retired"), ("opus", None),
+                             ("claude-opus-4-20250514", "retired"), ("claude-opus-4-5", "deprecated"),
+                             ("claude-haiku-4-5-20251001", "older"), (None, None)):
+            self.assertEqual(agent_models.outdated(model, facts), state, model)
+
+    def test_settings_that_overrule_a_choice_are_named_and_no_other_setting(self):
+        fixtures.write(self.root, ".claude/settings.json", json.dumps({
+            "env": {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1", "MY_SECRET": "hunter2"}, "availableModels": ["sonnet"]}))
+        result = self.models("show", self.root, CLAUDE_CODE_EFFORT_LEVEL="low")
+        self.assertIn("CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set", result.stdout)
+        self.assertIn("CLAUDE_CODE_EFFORT_LEVEL=low is set", result.stdout)
+        self.assertIn("availableModels in your settings does not list this model", result.stdout)
+        self.assertNotIn("hunter2", result.stdout + result.stderr)
+
+    def test_another_provider_can_give_a_model_without_effort(self):
+        reviewer = self.show(CLAUDE_CODE_USE_BEDROCK="1")["agents"][0]
+        self.assertEqual(reviewer["runs_as"], "claude-haiku-4-5")
+        self.assertTrue(any("has no effort levels" in n for n in reviewer["notes"]))
+
+    def test_a_dry_run_and_a_wrong_choice_write_nothing(self):
+        self.record()
+        before = tree(self.root)
+        result = self.models("set", self.root, "code-reviewer=sonnet/high", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("+model: sonnet", result.stdout)
+        for wrong in ("code-reviewer=gpt/high", "code-reviewer=sonnet/huge", "nobody=opus", "code-reviewer",
+                      "code-reviewer=claude-sonnet-4-5", "code-reviewer=claude-x\nhooks: 1"):
+            self.assertEqual(self.models("set", self.root, wrong).returncode, 1, wrong)
+        self.assertEqual(self.models("set", self.root, "code-reviewer=sonnet", "nobody=opus").returncode, 1)
+        self.assertEqual(tree(self.root), before)
+
+    def test_a_choice_lands_in_every_place_and_the_validator_agrees(self):
+        self.record()
+        result = self.models("set", self.root, "code-reviewer=sonnet/high")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.team["agent"].read_text(encoding="utf-8")
+        for needle in ("model: sonnet\neffort: high\n", "version=2.0.0 skill=1.6.0 -->", "Agent: code-reviewer v2.0.0",
+                       "/v2.0.0-<subject>"):
+            self.assertIn(needle, text)
+        self.assertIn("non-trivial diff | sonnet |", self.team["claude_md"].read_text(encoding="utf-8"))
+        self.assertIn("Reviews the diff | sonnet |", self.team["skill"].read_text(encoding="utf-8"))
+        check = manifest_check(self.root)
+        self.assertEqual(check["edited_by_user"], [])
+        self.assertEqual(check["blocks"], {"CLAUDE.md": "unchanged"})
+        self.assertEqual(check["agent_versions"], {"code-reviewer": "2.0.0"})
+        self.assertEqual(check["decisions"]["overrides"], {"code-reviewer": {"model": "sonnet", "effort": "high"}})
+        valid = run("validate_agents.py", self.root / ".claude/agents", "--skill", self.team["skill"],
+                    "--claude-md", self.team["claude_md"])
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        # back to the advice: no override is left, and effort alone is a minor step
+        self.assertEqual(self.models("set", self.root, "code-reviewer=/medium").returncode, 0)
+        self.assertEqual(manifest_check(self.root)["agent_versions"], {"code-reviewer": "2.1.0"})
+        self.assertEqual(self.models("set", self.root, "--profile", "advice").returncode, 0)
+        self.assertEqual(manifest_check(self.root)["decisions"]["overrides"], {})
+
+    def test_other_stored_choices_and_a_hand_edit_survive(self):
+        self.record()
+        run("manifest.py", "decide", self.root, "override", "code-reviewer", "maxTurns=15", "model=sonnet")
+        path = self.team["agent"]
+        path.write_bytes(path.read_text(encoding="utf-8").replace("built with Vite", "built with Vite 6")
+                         .replace("\n", "\r\n").encode("utf-8"))
+        self.assertEqual(self.models("set", self.root, "code-reviewer=haiku/medium").returncode, 0)
+        self.assertEqual(manifest_check(self.root)["decisions"]["overrides"], {"code-reviewer": {"maxTurns": "15"}})
+        self.assertEqual(self.models("set", self.root, "code-reviewer=claude-haiku-5-5/medium").returncode, 0)
+        check = manifest_check(self.root)
+        self.assertEqual(check["edited_by_user"], [".claude/agents/code-reviewer.md"])
+        raw = path.read_bytes()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"), "line endings are kept")
+        self.assertIn(b"Vite 6", raw)
+
+    def test_a_hand_built_team_gets_two_lines_and_no_manifest(self):
+        mine = fixtures.write(self.root / "h", ".claude/agents/mine.md",
+                              "---\nname: mine\ndescription: >-\n  model: is a word here\nmodel: opus  # best\n---\n\n"
+                              "model: in the prompt\n")
+        table = fixtures.write(self.root / "h", ".claude/skills/own/SKILL.md",
+                               "---\nname: own\ndescription: Mine.\n---\n| `mine` | x | opus |\n")
+        result = self.models("set", self.root / "h", "mine=sonnet/medium")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(mine.read_text(encoding="utf-8"),
+                         "---\nname: mine\ndescription: >-\n  model: is a word here\nmodel: sonnet\neffort: medium\n---\n\n"
+                         "model: in the prompt\n")
+        self.assertIn("| opus |", table.read_text(encoding="utf-8"))
+        self.assertIn("it was not changed", result.stdout)
+        self.assertIn("Hand-built, no version step taken: mine", result.stdout)
+        self.assertFalse((self.root / "h" / ".claude" / "generate-project-agents.json").exists())
+
+    def test_a_profile_fills_in_known_roles_and_a_named_choice_wins(self):
+        self.agent("api-test-writer", model="opus", effort="max")
+        self.agent("planner", model="sonnet", effort="low")
+        self.agent("odd-one", model="sonnet", effort="low")
+        result = self.models("set", self.root, "--profile", "cheaper", "planner=keep", "--dry-run")
+        self.assertIn("api-test-writer: opus/max -> haiku/high", result.stdout)
+        self.assertIn("code-reviewer: stays haiku/medium", result.stdout)     # no cheaper step: the advice
+        for name in ("planner:", "odd-one:"):
+            self.assertNotIn(name, result.stdout)
+
+    def test_facts_from_the_web_are_checked_before_use(self):
+        import datetime
+        import agent_models
+        temp = {"TMPDIR": str(self.root), "TEMP": str(self.root), "TMP": str(self.root)}
+        first = self.models("facts", **temp)
+        path = Path(first.stdout.splitlines()[0])
+        self.assertIn("not refreshed yet", first.stdout)
+        refused = self.models("show", self.root, "--facts", path)
+        self.assertEqual(refused.returncode, 1, "a copy nobody refreshed is not live data")
+        facts = json.loads(path.read_text(encoding="utf-8"))
+        facts["checked"] = datetime.date.today().isoformat()
+        facts["models"]["opus"]["id"] = "claude-opus-6"
+        facts["alias_history"].insert(0, {"alias": "opus", "since": "2.2.0", "id": "claude-opus-6"})
+        path.write_text(json.dumps(facts), encoding="utf-8")
+        shown = self.show("--facts", path, "--claude-version", "2.2.0")
+        self.assertTrue(shown["facts_live"])
+        self.assertEqual(shown["models"]["opus"]["alias_gives"], "claude-opus-6")
+        again = self.models("facts", **temp)
+        self.assertIn("refreshed earlier today", again.stdout)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), facts)
+        for spoil in (lambda f: f["models"]["opus"].update(id="opus-6; rm"), lambda f: f["models"].pop("haiku"),
+                      lambda f: f["models"]["opus"].update(input="cheap"), lambda f: f.pop("effort_levels"),
+                      lambda f: f["alias_history"].append({"alias": "opus", "since": "new", "id": "claude-opus-6"})):
+            broken = json.loads(json.dumps(facts))
+            spoil(broken)
+            self.assertTrue(agent_models.facts_problems(broken))
+
+    def test_status_points_here_for_a_fixed_older_model_only(self):
+        self.agent("planner", model="claude-opus-5", effort="high")
+        self.record()
+        steps = json.loads(run("team_status.py", self.root, "--json").stdout)["next_steps"]
+        self.assertTrue(any("choose-models: planner (claude-opus-5)" in s for s in steps), steps)
+        self.assertFalse(any("code-reviewer (" in s for s in steps), steps)
+
+    def test_the_bundled_knowledge_is_sound_and_equals_the_catalog(self):
+        import re
+        import agent_models
+        data = agent_models.load_knowledge()
+        self.assertEqual(agent_models.facts_problems(data["facts"]), [])
+        for role, r in data["roles"].items():
+            for key in ("advice", "cheaper", "stronger"):
+                self.assertTrue(r[key + "_why" if key != "advice" else "why"], role)
+                if r[key] is None:
+                    self.assertEqual(key, "cheaper", role)
+                    continue
+                model, effort = agent_models.split_choice(r[key])
+                self.assertIn(effort, agent_models.supported_efforts(data["facts"], data["facts"]["models"][model]["id"]))
+        catalog = (SCRIPTS.parent / "references" / "agent-catalog.md").read_text(encoding="utf-8")
+        found = {m.group(1): f"{m.group(2)}/{m.group(3)}" for m in re.finditer(
+            r"^### ([a-z-]+)[^\n]*\n\n\| Setting.*?\| model \| `(\w+)`.*?\| effort \| `(\w+)`", catalog, flags=re.M | re.S)}
+        found.update({m.group(1).replace("<repo>-", ""): f"{m.group(2)}/{m.group(3)}" for m in re.finditer(
+            r"^\| `([<>\w-]+)` \| `(\w+)` \| `(\w+)` \|", catalog, flags=re.M)})
+        self.assertEqual(found, {role: r["advice"] for role, r in data["roles"].items()})
+
+    def test_the_skill_names_only_what_exists(self):
+        import re
+        skill = (PLUGIN / "skills" / "choose-models" / "SKILL.md").read_text(encoding="utf-8")
+        for script in set(re.findall(r"<scripts>/(\w+\.py)", skill)):
+            self.assertTrue((SCRIPTS / script).is_file(), script)
+        for flag in set(re.findall(r"(--(?:facts|profile|dry-run))", skill)):
+            self.assertIn(flag, self.models().stdout)
+        facts = json.loads((PLUGIN / "skills/choose-models/references/models.json").read_text(encoding="utf-8"))["facts"]
+        for key in ("models", "retired", "deprecated", "alias_history", "other_providers", "effort_levels", "sources"):
+            self.assertIn(f"`{key}`", skill)
+            self.assertIn(key, facts)
+        for needle in ("When Python is missing", "on every run", "Nothing is written before", "AskUserQuestion"):
+            self.assertIn(needle, skill)
+
+
 class PluginFilesOf111(unittest.TestCase):
     """What 1.11.0 added to the skills: each text names only what exists, and the pieces agree."""
 
@@ -2118,7 +2388,7 @@ class PluginFilesOf111(unittest.TestCase):
         for needle in ("offers a retro, and only when the task gave a reason", "run a retro on this session",
                        "at most once"):
             self.assertIn(needle, phase7)
-        changelog = self.read("CHANGELOG.md").split(f"## {plugin_version()} ", 1)[1].split("\n## ", 1)[0]
+        changelog = self.read("CHANGELOG.md").split("## 1.11.0 ", 1)[1].split("\n## ", 1)[0]
         self.assertIn("- **Workflow skill.** Phase 7", changelog.split("### Plugin", 1)[0])
 
     def test_improve_agents_measures_before_it_asks(self):

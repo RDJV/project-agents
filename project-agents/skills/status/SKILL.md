@@ -37,6 +37,7 @@ starts no agent. It runs only when the user types `/project-agents:status`, so i
 | `Version` | The plugin version the team was generated with or last upgraded to, next to the installed one. "Changed for teams since" lists the releases whose changelog changes the files of a team; only those give `improve-agents` work |
 | `Agents` | Per agent its version, model and effort, and whose it is: `unchanged` (as the plugin wrote it), `edited by you` (a later run asks before touching it), `yours` or `adopted` (never touched) |
 | `Start` | The characters of CLAUDE.md and unscoped rule files every agent start loads, and how that compares with the median agent prompt. Above 2 times, `streamline-agents` is worth a look |
+| `Next` | The most useful step first. A `choose-models` line means an agent is fixed to a model version that has a successor, by the facts this plugin version ships with |
 | `Choices` | What the user stored: settings, rejected roles and overrides. Later runs keep them |
 
 ## Related requests

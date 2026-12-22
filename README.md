@@ -78,12 +78,15 @@ flowchart TD
         work["Daily work<br/>/#lt;project#gt;-workflow: plan, approve, build, review"]
         improve["/project-agents:improve-agents<br/>retro on a session, or a token audit"]
         streamline["/project-agents:streamline-agents<br/>each agent loads only the rules of its role"]
+        models["/project-agents:choose-models<br/>model and effort per agent, with advice"]
         status["/project-agents:status<br/>where the team stands, and the next step"]
         install --> generate --> team --> work
         work -->|"after a task"| improve
         improve -->|"changes you approved"| team
         team -.->|"agents start heavy"| streamline
         streamline -.-> team
+        team -.->|"a new model, or another balance"| models
+        models -.-> team
         team -.->|"any time"| status
     end
 
@@ -121,6 +124,7 @@ you type them.
 | `/project-agents:improve-agents` | "Improve the agents of this project" | After a plugin update: brings your team to the new version and checks what it costs in tokens. Shows findings `I1`, `I2` … with a diff |
 | `/project-agents:improve-agents` (retro) | "Run a retro on this session" | After a finished task: what went well and wrong, whether earlier changes worked, and at most five proposed changes to the agents. Works on a hand-built team too |
 | `/project-agents:streamline-agents` | "Make the agents of this project start lighter" | Measures what every agent start loads, and guides you step by step through moving the rules agents need into skills per role. One agent is converted and checked first |
+| `/project-agents:choose-models` | "Choose the models of my agents", "there is a new model, update my agents" | Looks up the current models, shows what each agent runs on, gives advice per agent with the reason, and lets you click your choice. See "Choosing models and effort yourself" |
 | `/project-agents:status` | Typed only | One screen: the team's version against the plugin, which files you changed, what an agent start loads, your stored choices, and the next step. Reads only. It costs nothing in sessions where you don't type it |
 | `/project-agents:generate-project-agents` (remove) | "Remove the agent team of this project" | Shows what would be deleted and what stays, then removes what the plugin wrote after your yes. See "Removing the team" |
 | `/project-agents:feedback` | Typed only | Drafts an anonymous improvement or idea for the maintainer. Posts nothing until you approved the exact text. It costs nothing in sessions where you don't type it |
@@ -169,8 +173,8 @@ To enable it for everyone who works in a project, add this to that project's `.c
 }
 ```
 
-**What the plugin costs when you don't use it.** The names and descriptions of three skills and the helper agent
-load into every session of every project where the plugin is enabled: together about 1,100 characters. The `status`
+**What the plugin costs when you don't use it.** The names and descriptions of four skills and the helper agent
+load into every session of every project where the plugin is enabled: together about 1,300 characters. The `status`
 and `feedback` skills are typed only and add nothing. The skills themselves load only when one runs. At session
 start the plugin runs one short script (about a fifth of a second) that speaks only when your team is behind the
 plugin; see "Upgrading an existing team". After a normal install that is every project on your machine. To have it in one
@@ -219,10 +223,10 @@ frequent, read-only work gets a fast model; the planner, which decides what ever
 | `<repo>-implementer`, `api-contract-keeper` | sonnet | medium | none | on-findings |
 | `migration-specialist` | sonnet | high | none | on-findings |
 | `error-investigator` | sonnet | high | 30 | always |
-| `docs-writer` | haiku | low | none | on-findings |
+| `docs-writer` | haiku | medium | none | on-findings |
 
-You can change any of it in the proposal; the choice is stored and kept on later runs. If a cheaper model misses
-findings, move that one agent a tier up.
+You can change any of it in the proposal, or later with `choose-models` (next section); the choice is stored and
+kept on later runs. If a cheaper model misses findings, move that one agent a tier up.
 
 **What loads into every session.** Agent descriptions are about 300 characters, the block in `CLAUDE.md` is a routing
 table plus a few lines, and no agent preloads a skill. A `CLAUDE.md` of more than 200 lines gets a warning with what
@@ -279,6 +283,24 @@ before and after a change to see what the change did. It reads only numbers and 
 or an answer, and sends nothing anywhere. The numbers are token counts, not a bill, and the log format is internal
 to Claude Code: when a release changes it, the script says it could not read the logs, and `/usage` is the source.
 `improve-agents` runs this for you.
+
+## Choosing models and effort yourself
+
+Ask "Choose the models of my agents", or run `/project-agents:choose-models`. It works on a generated team and on a
+hand-built one.
+
+1. **Look up.** Every run reads the current models, prices and effort advice from Anthropic's documentation. If that
+   fails, it uses the facts the plugin came with and tells you their date.
+2. **Show.** One table: what each agent runs on today, the advice, and why. An alias such as `opus` moves along with
+   new releases, but which version it gives depends on your Claude Code version; the skill says when an update is all
+   you need. It also names settings that would overrule your choice.
+3. **Choose.** Follow the advice, only move to the newest versions, make the whole team cheaper or stronger, or
+   choose per agent. Each option says what you get and what it costs you.
+4. **Write.** After your yes it changes the agent files, the model column in `CLAUDE.md` and the workflow skill
+   together, and stores your choice so later runs keep it.
+
+The model facts are Anthropic's; the advice per role is this plugin's own judgment. Your project is not part of any
+request: only public documentation pages are read.
 
 ## Upgrading an existing team
 
@@ -472,6 +494,8 @@ noted. The scan asks git which instruction files it does not track (`git ls-file
 | `python project-agents/skills/generate-project-agents/scripts/scan_project.py . --out auto` | Scans the project: stack, commands, existing agents and what they cost. Writes the result to a temp file and prints its path |
 | `python …/scripts/scan_project.py . --commands` | Prints the commands below with full paths for your machine, ready for PowerShell or Git Bash, and the temp folder edits files go to |
 | `python …/scripts/team_status.py .` | The state of the team on one screen with the next step: what `/project-agents:status` shows. `--json` gives the same facts as JSON |
+| `python …/scripts/agent_models.py show .` | What each agent runs on, the advice with a cheaper and a stronger step, and what stands in the way. Uses the facts the plugin came with |
+| `python …/scripts/agent_models.py set . planner=opus/high --dry-run` | Shows what another model or effort would change. Without `--dry-run` it **writes** the agent files, the tables that name the model and the manifest |
 | `python …/scripts/usage_report.py . --sessions 10` | Tokens per agent from this project's recent session logs. `--session <id>` picks one session, `--json` gives JSON |
 | `python …/scripts/manifest.py check .` | What the plugin generated here, what you edited or deleted since, your stored choices, and the plugin version the team matches |
 | `python …/scripts/manifest.py changed .` | Which generated files differ from what the plugin wrote, and whether the team is up to date with the plugin |

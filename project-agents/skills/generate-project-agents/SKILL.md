@@ -41,6 +41,7 @@ The scripts are in `${CLAUDE_SKILL_DIR}/scripts/` (Python 3.8+, standard library
 | `validate_agents.py` | Validate the agent files and the generated workflow skill |
 | `apply_edits.py` | Apply the edits of an audit, an `improve-agents` run or a `streamline-agents` step, all or by finding id |
 | `team_status.py` | The state of the team on one screen with the next step; with `--hook`, the notice at session start. The `status` skill shows it |
+| `agent_models.py` | Show and change the model and effort per agent, in every file that has to agree. The `choose-models` skill runs it |
 | `usage_report.py` | Tokens per agent from this project's recent session logs: starts, the size of a start, totals. Numbers and names only |
 
 The scripts accept paths in any shell style (`C:\dir`, `C:/dir`, Git Bash `/c/dir`), so a path never has to be rewritten for the shell at hand. `scan_project.py . --commands` prints the commands for this machine with absolute, quoted paths that work in PowerShell and in Git Bash, plus the chained form for each shell (`;` in PowerShell, `&&` in bash); the scan output carries the same under `commands`.
@@ -248,6 +249,8 @@ Give a short summary: the agents with their versions and models, which files cha
 
 **Recommend the next step when the numbers call for it (one line).** Every agent you just wrote starts with the whole CLAUDE.md and the unscoped rule files. Scan once more after the build; when `claude.always_loaded.times_median_agent_prompt` is above 2 (it is `null` when every agent sets `omitClaudeMd`: then don't), or CLAUDE.md has more than 200 lines, say what an agent start loads in characters and recommend the `streamline-agents` skill (`/project-agents:streamline-agents`): it guides the user through giving each agent only the rules of its role, without the main session losing any. Don't start it yourself and don't recommend it below those numbers: there it adds skills to maintain and saves little.
 
+Mention in one line that the user can pick the model and effort of each agent later on, with advice, by asking for other models (the `choose-models` skill).
+
 Mention once that the team can learn from its own sessions: after a task in which the user had to correct an agent, or a reviewer found what the plan should have named, asking for a retro ("run a retro on this session") turns that into a few proposed changes to the agents. That is the retro mode of the `improve-agents` skill.
 
 **Feedback to the plugin's maintainer (optional, at most one line).** This plugin improves through what real runs show. Offer once, at the very end, to draft feedback when the run gave a concrete reason:
@@ -267,5 +270,6 @@ Say what you would report in one sentence and ask whether to draft it, for examp
 - `../../agents/agent-team-builder.md` (plugin root): the helper agent.
 - `../improve-agents/SKILL.md`: the skill that upgrades an existing team after a plugin update, audits its token use, and runs a retro on a finished session (`../improve-agents/references/retro.md`). `../../CHANGELOG.md` (plugin root): what changed per plugin version.
 - `../streamline-agents/SKILL.md`: the skill that guides the user through role skills, so each agent starts with only the rules of its role.
+- `../choose-models/SKILL.md`: the skill that lets the user choose model and effort per agent, with facts it looks up on every run.
 - `references/claude-md-block.md`: managed block templates for root and repo CLAUDE.md. Read in step 7.
 - `references/orchestrator-skill-template.md`: template for the generated workflow skill. Read in step 8.

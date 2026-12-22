@@ -1,0 +1,144 @@
+{
+  "about": "facts: what Anthropic's documentation said on the date in 'checked'. The choose-models skill refreshes a copy of this part on every run; this file is the fallback. roles: this plugin's own advice per role, not Anthropic's; the defaults equal references/agent-catalog.md of generate-project-agents.",
+  "facts": {
+    "checked": "2026-12-22",
+    "sources": {
+      "models": "https://platform.claude.com/docs/en/about-claude/models/overview",
+      "effort": "https://platform.claude.com/docs/en/build-with-claude/effort",
+      "aliases": "https://code.claude.com/docs/en/model-config",
+      "subagents": "https://code.claude.com/docs/en/sub-agents"
+    },
+    "models": {
+      "haiku": {
+        "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "input": 0.1, "output": 0.5,
+        "good_for": "High-volume, latency-sensitive tasks; subagent tasks with a narrow scope",
+        "effort_advice": "Start with medium, also for agentic coding. high for longer agent tasks and strict instruction following. At low it is more likely to skip a search or a check in long agent prompts. Above high, compare with Sonnet first.",
+        "note": "The price is for prompts up to 100K tokens; longer prompts cost more per token"
+      },
+      "sonnet": {
+        "id": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6", "input": 2, "output": 10,
+        "good_for": "Well-scoped coding and agent work: bug fixes, targeted code generation, tool use",
+        "effort_advice": "Start with medium. At low it checks its work less. When medium is not enough, try high and xhigh before max."
+      },
+      "opus": {
+        "id": "claude-opus-5-6", "name": "Claude Opus 5.6", "input": 4, "output": 20,
+        "good_for": "Complex agentic coding, large refactors, work that needs judgment",
+        "effort_advice": "Start with medium, and go higher where the gain in quality is worth the cost.",
+        "note": "Needs 30-day data retention: check before use under zero data retention"
+      },
+      "fable": {
+        "id": "claude-fable-5-2", "name": "Claude Fable 5.2", "input": 8, "output": 40,
+        "good_for": "The most demanding reasoning and long-horizon work, when Opus at a higher effort falls short",
+        "effort_advice": "Start with high; most of its capability is there already. xhigh only where a gain is measured.",
+        "note": "Needs 30-day data retention: check before use under zero data retention"
+      }
+    },
+    "alias_history": [
+      {"alias": "opus", "since": "2.1.354", "id": "claude-opus-5-6"},
+      {"alias": "sonnet", "since": "2.1.354", "id": "claude-sonnet-5-6"},
+      {"alias": "fable", "since": "2.1.321", "id": "claude-fable-5-2"},
+      {"alias": "haiku", "since": "2.1.293", "id": "claude-haiku-5-5"},
+      {"alias": "sonnet", "since": "2.1.284", "id": "claude-sonnet-5-5"},
+      {"alias": "opus", "since": "2.1.280", "id": "claude-opus-5-5"},
+      {"alias": "fable", "since": "2.1.257", "id": "claude-fable-5-1"},
+      {"alias": "opus", "since": "2.1.219", "id": "claude-opus-5"},
+      {"alias": "sonnet", "since": "2.1.197", "id": "claude-sonnet-5"},
+      {"alias": "opus", "since": "2.1.154", "id": "claude-opus-4-8"},
+      {"alias": "fable", "since": "0.0.0", "id": "claude-fable-5"},
+      {"alias": "haiku", "since": "0.0.0", "id": "claude-haiku-4-5"}
+    ],
+    "other_providers": {"haiku": "claude-haiku-4-5"},
+    "effort_levels": {
+      "haiku": [{"from": "5.5", "levels": ["low", "medium", "high", "xhigh", "max"]}],
+      "sonnet": [{"from": "5.0", "levels": ["low", "medium", "high", "xhigh", "max"]},
+                 {"from": "4.6", "levels": ["low", "medium", "high", "max"]}],
+      "opus": [{"from": "4.7", "levels": ["low", "medium", "high", "xhigh", "max"]},
+               {"from": "4.6", "levels": ["low", "medium", "high", "max"]}],
+      "fable": [{"from": "5.0", "levels": ["low", "medium", "high", "xhigh", "max"]}]
+    },
+    "retired": ["claude-sonnet-4-5", "claude-sonnet-4", "claude-opus-4-1", "claude-opus-4"],
+    "deprecated": ["claude-opus-4-5"]
+  },
+  "roles": {
+    "planner": {
+      "advice": "opus/high",
+      "why": "The plan decides what every other agent does, so a mistake here is paid for in each later step. It runs once per task.",
+      "cheaper": "opus/medium",
+      "cheaper_why": "Fine for a small or well-known codebase with clear tickets. Expect fewer alternatives weighed and fewer risks named.",
+      "stronger": "fable/high",
+      "stronger_why": "For large or cross-repo work where Opus plans keep missing things. Twice the token price of Opus."
+    },
+    "code-reviewer": {
+      "advice": "haiku/medium",
+      "why": "It runs after every finished step on a small diff with a short checklist: narrow, frequent, read-only work that a fast model does well.",
+      "cheaper": null,
+      "cheaper_why": "Low effort skips checks, and checking is the whole job.",
+      "stronger": "sonnet/medium",
+      "stronger_why": "When reviews are shallow or miss real bugs. Haiku at high effort is the cheap step in between."
+    },
+    "security-dependency-checker": {
+      "advice": "sonnet/medium",
+      "why": "It weighs whether a pattern is a real risk, which needs more judgment than a style review, and runs only on sensitive changes.",
+      "cheaper": "haiku/high",
+      "cheaper_why": "Enough when the work is mostly running audit commands and reading lockfiles.",
+      "stronger": "opus/high",
+      "stronger_why": "For code that handles logins, payments or personal data, where a missed finding is expensive."
+    },
+    "performance-reviewer": {
+      "advice": "sonnet/medium",
+      "why": "It has to follow data flow and queries through several files, on a limited scope.",
+      "cheaper": "haiku/high",
+      "cheaper_why": "Enough for known patterns such as a query in a loop.",
+      "stronger": "opus/medium",
+      "stronger_why": "When the causes lie across modules or services."
+    },
+    "test-writer": {
+      "advice": "sonnet/medium",
+      "why": "Well-scoped coding with a clear check: the tests run or they don't.",
+      "cheaper": "haiku/high",
+      "cheaper_why": "Works for tests that copy an existing pattern; expect weaker edge cases.",
+      "stronger": "sonnet/high",
+      "stronger_why": "When tests pass but miss the edge cases."
+    },
+    "implementer": {
+      "advice": "sonnet/medium",
+      "why": "It carries out a step the plan already worked out, so the hard decisions are made before it starts.",
+      "cheaper": "haiku/high",
+      "cheaper_why": "Only for small, repetitive steps in a codebase with good tests.",
+      "stronger": "opus/medium",
+      "stronger_why": "When steps come back unfinished, or the code is complex enough that carrying out the plan takes design choices."
+    },
+    "api-contract-keeper": {
+      "advice": "sonnet/medium",
+      "why": "Precise but well-defined work: keep a specification and its consumers in step.",
+      "cheaper": "haiku/high",
+      "cheaper_why": "Enough when the client code is generated from the specification.",
+      "stronger": "sonnet/high",
+      "stronger_why": "When breaking changes slip through to consumers."
+    },
+    "migration-specialist": {
+      "advice": "sonnet/high",
+      "why": "Data migrations are hard to undo, so the extra checking of high effort is worth it. It runs rarely.",
+      "cheaper": "sonnet/medium",
+      "cheaper_why": "Enough when migrations only add tables or columns.",
+      "stronger": "opus/high",
+      "stronger_why": "For migrations that move or rewrite production data."
+    },
+    "error-investigator": {
+      "advice": "sonnet/high",
+      "why": "Finding a cause means testing several explanations and discarding them; that takes thinking more than breadth.",
+      "cheaper": "sonnet/medium",
+      "cheaper_why": "Enough when errors come with a clear stack trace.",
+      "stronger": "opus/high",
+      "stronger_why": "For intermittent errors, or causes across services."
+    },
+    "docs-writer": {
+      "advice": "haiku/medium",
+      "why": "It writes down what was already decided and changed, so a fast model is enough. Medium effort, because at low Haiku more often skips checking the text against the code.",
+      "cheaper": "haiku/low",
+      "cheaper_why": "Enough for short, simple updates such as a changelog line. Expect a missed change now and then.",
+      "stronger": "sonnet/medium",
+      "stronger_why": "For guides or architecture documents that have to explain how parts work together."
+    }
+  }
+}

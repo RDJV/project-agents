@@ -7,17 +7,27 @@ Usage:
     python team_status.py --hook            # for the plugin's SessionStart hook: reads the hook's JSON on stdin and
                                             #   prints a notice only when the team is older than the plugin in a
                                             #   way that changes its files; silent and exit 0 in every other case
+    python team_status.py --hook --unless python3
+                                            # the hook's second try, under the other name Python goes by: silent
+                                            #   when `python3` runs, because the first try then gave the notice
 
 Writes nothing. The summary reads the manifest, the agent files and the instruction files that load into every
 agent start; it runs no other program. The hook form reads only the manifest and the plugin's changelog, so a
-session start pays for one short Python start and nothing else. A project turns the notice off with
+session start pays for a short Python start and nothing else; only the second try, and only when a notice is due,
+asks the other interpreter for its version. A project turns the notice off with
 `manifest.py setting . update_notice=never`. Standard library only.
+
+The hook command tries `python3` and then `python`, as two statements and not with `||`, because Windows
+PowerShell 5.1, which runs hooks where Git Bash is absent, does not know `||`. `--unless` keeps the second try from
+repeating the notice on a machine that has both names.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -75,8 +85,26 @@ def find_root(start: Path) -> Path | None:
     return None
 
 
-def hook() -> int:
-    """One notice at session start, and only when there is something to do. Never fails a session."""
+def runs_this_script(name: str) -> bool:
+    """Whether the interpreter called `name` exists and is new enough for this script.
+
+    On Windows the name can be the Microsoft Store placeholder, which exists and runs nothing: so ask it."""
+    found = shutil.which(name)
+    if not found:
+        return False
+    try:
+        done = subprocess.run([found, "-c", "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def hook(unless: str | None = None) -> int:
+    """One notice at session start, and only when there is something to do. Never fails a session.
+
+    `unless` names the interpreter the hook command tried before this one."""
     try:
         raw = sys.stdin.read() if not sys.stdin.isatty() else ""
         payload = json.loads(raw) if raw.strip() else {}
@@ -89,6 +117,8 @@ def hook() -> int:
             return 0
         facts = version_facts(data)
         if not facts["behind"]:
+            return 0
+        if unless and runs_this_script(unless):   # asked last: most session starts have no notice to repeat
             return 0
         older = " or older" if facts["team_version_source"] == "legacy" else ""
         count = len(facts["behind"])
@@ -106,7 +136,10 @@ def hook() -> int:
 
 def collect(root: Path) -> dict:
     """Every fact the summary shows. Reads files under root only."""
-    import scan_project   # here, not at the top: the hook form must stay light
+    import agent_models   # here, not at the top: the hook form must stay light
+    import scan_project
+
+    model_facts = agent_models.load_knowledge()["facts"]
 
     data = manifest_mod.load(root)
     has_manifest = (root / manifest_mod.MANIFEST).is_file()
@@ -155,6 +188,8 @@ def collect(root: Path) -> dict:
         "reports": {"files": sum(r["count"] for r in reports.values()),
                     "dir": data["settings"].get("report_pattern") or data["settings"].get("report_dir")},
         "settings": settings, "decisions": data["decisions"],
+        # by the model facts this plugin version ships with; an alias such as opus is never outdated
+        "outdated_models": {a["name"]: a["model"] for a in agents if agent_models.outdated(a["model"], model_facts)},
     }
     facts["next_steps"] = next_steps(facts)
     return facts
@@ -176,6 +211,10 @@ def next_steps(facts: dict) -> list[str]:
     elif state in ("generated", "mixed") and version["team_version_source"] == "unknown":
         steps.append("/project-agents:improve-agents: the manifest does not say which plugin version the team "
                      "matches, so it compares every file with the current templates.")
+    if facts["outdated_models"]:
+        named = ", ".join(f"{name} ({model})" for name, model in facts["outdated_models"].items())
+        steps.append(f"/project-agents:choose-models: {named} runs on a fixed older model. It shows what is new, gives "
+                     "advice per agent and lets you choose.")
     if facts["missing"]:
         steps.append("/project-agents:generate-project-agents: " + ", ".join(facts["missing"]) + " was generated and "
                      "is gone. A refresh asks once whether it should stay gone.")
@@ -254,7 +293,8 @@ def render(facts: dict) -> str:
 
 def main(argv: list[str]) -> int:
     if "--hook" in argv:
-        return hook()
+        rest = argv[argv.index("--unless") + 1:] if "--unless" in argv else []
+        return hook(unless=rest[0] if rest else None)
     if "-h" in argv or "--help" in argv:
         print(__doc__)
         return 0

@@ -1,8 +1,8 @@
 ---
 name: improve-agents
 description: >-
-  Brings a project's agent team up to date after a plugin update, audits it for token cost, model choice and
-  triggers, and runs a retro that turns a finished session into proposed changes to the agents. Use when the user
+  Brings a project's agent team up to date after a plugin update, audits it for token cost and triggers,
+  and runs a retro that turns a finished session into proposed changes to the agents. Use when the user
   updated the plugin, or asks to improve, tune, optimize or retro their agents.
 ---
 
@@ -114,12 +114,13 @@ Flag each finding as **high**, **medium** or **low** by expected saving.
   | test-writer | sonnet | medium |
   | repo or stack implementer, API contract keeper | sonnet | medium |
   | migration specialist, error investigator | sonnet | high |
-  | docs-writer | haiku | low |
+  | docs-writer | haiku | medium |
 
   Rule: narrow, frequent, read-only work gets a fast model; work that decides what everything else does gets the strongest.
 - Move a role one tier up only on evidence (the user reports missed findings or rework), and say so in the reason.
 - A model or effort the user set on purpose (`decisions.overrides`) is not a finding on its own. Mention it only when the usage data points at that agent, and leave the choice to the user.
 - Check whether `CLAUDE_CODE_SUBAGENT_MODEL` or `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set in settings or the environment. An agent's `model` field wins over the first; the second makes Claude Code ignore the field. Report either.
+- An agent fixed to an older model version (a full id such as `claude-opus-5` while a newer one is out), or a user who wants to weigh models and effort per agent: name the `choose-models` skill. It looks up the current models, advises per agent and changes every file that has to agree. Don't write that as a finding's edit.
 
 **Context loaded on every run**
 

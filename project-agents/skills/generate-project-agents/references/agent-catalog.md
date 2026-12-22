@@ -6,7 +6,7 @@ This file decides *which* agents and with *which settings*. What every agent mus
 
 Model values accepted by Claude Code: `haiku`, `sonnet`, `opus`, `fable`, `inherit`, or a full model ID. Effort values: `low`, `medium`, `high`, `xhigh`, `max` (available levels depend on the model).
 
-**Every generated agent states `model` and `effort`.** An agent without them inherits the session's model and effort, which is often the most expensive setting the user has. Never write `inherit` and never leave either out. Move a role one tier up only on evidence (the user reports missed findings or rework) and record it as an override.
+**Every generated agent states `model` and `effort`.** An agent without them inherits the session's model and effort, which is often the most expensive setting the user has. Never write `inherit` and never leave either out. Move a role one tier up only on evidence (the user reports missed findings or rework) and record it as an override. The `choose-models` skill lets the user pick both per agent; its `references/models.json` holds the same defaults with a cheaper and a stronger step per role, so a default that changes here changes there too.
 
 **What each run costs is set here too.** `maxTurns` stops a stuck run: 15 for reviewers and checkers; 50 for the planner and the error-investigator, 80 in workspace mode, where they trace work across repos. The cap is a stop, not a budget: an agent that finishes early costs no more under a higher cap, and the fixed deliver step (`agent-contracts.md`) makes an agent at its cap end with a result. The report level says when the agent writes its report file (see `agent-contracts.md`): `always`, `on-findings` (the default) or `never`.
 
@@ -108,7 +108,7 @@ Naming: by role (`migration-specialist`); in workspace mode prefix the repo when
 | `<repo>-implementer` | `sonnet` | `medium` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `orange` |
 | `migration-specialist` | `sonnet` | `high` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `yellow` |
 | `api-contract-keeper` | `sonnet` | `medium` | `Read, Grep, Glob, Edit, Write, Bash` | none | `on-findings` | `cyan` |
-| `docs-writer` | `haiku` | `low` | `Read, Grep, Glob, Edit, Write` | none | `on-findings` | `pink` |
+| `docs-writer` | `haiku` | `medium` | `Read, Grep, Glob, Edit, Write` | none | `on-findings` | `pink` |
 | `error-investigator` | `sonnet` | `high` | omit, with `disallowedTools: Edit, NotebookEdit` | `50` (`80` in workspace mode) | `always` | `red` |
 | `performance-reviewer` | `sonnet` | `medium` | `Read, Grep, Glob, Bash, Write` | `15` | `on-findings` | `green` |
 

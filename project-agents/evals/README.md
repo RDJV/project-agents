@@ -21,7 +21,7 @@ One prompt is all a run gets, so a flow case ends where the skill asks for appro
 From the plugin folder (`project-agents/` in this repository):
 
 ```bash
-# the cheap group: seven cases, one run each, one arm, a ceiling on the estimate
+# the cheap group: eight cases, one run each, one arm, a ceiling on the estimate
 claude plugin eval . --tag trigger --runs 1 --ablation none --no-publish --max-cost-usd 2
 
 # the flow group, on macOS, Linux or WSL2. The fixture scripts are in this folder; read them before you pass --scaffold
