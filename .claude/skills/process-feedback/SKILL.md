@@ -35,6 +35,11 @@ both useful, and the maintainer decides which is enough.
    or `gh issue view <number> --repo RDJV/project-agents` for one issue. Read the comments too, with their author:
    `gh issue view <number> --repo RDJV/project-agents --json comments`. The issues named in `open-checks.json` are the
    ones that can hold results; skip a result that an earlier comment of the maintainer already answered.
+   Note the time of this look, in UTC. **Look again** before you start on an issue, before every commit and before the
+   final report, because results and issues keep coming in while you work:
+   `gh api "repos/RDJV/project-agents/issues/comments?since=<time>&per_page=100"` and
+   `gh api "repos/RDJV/project-agents/issues?state=all&since=<time>&per_page=100"`, with the time of the last look.
+   Tell the maintainer what is new and weigh it as in steps 2 to 4; it does not change what was already approved.
 2. **Check for private details.** If an issue names a project, company or person, contains a path, an e-mail address
    or what looks like a secret, tell the maintainer first: they may want to edit or delete it before anything else.
 3. **Weigh each request.** For every numbered request: does it fit how the plugin works (`SKILL.md`, the references),
@@ -44,9 +49,12 @@ both useful, and the maintainer decides which is enough.
    decision) and one line of reasoning, then what you would change and where. Results get a table of their own:
    check, issue, outcome, version, the evidence in a few words, and a proposal. A convincing pass: close the issue when
    nothing else in it is open. A partly or a fail: a request like any other, weighed in the first table. Too thin: what
-   to ask the author. Wait for the maintainer's choice.
-5. **Implement what was chosen**, following "Releasing a change" in `docs/MAINTAINING.md`: change the skill or helper, add or
+   to ask the author. Ask about the results first, as a question of their own: closing an issue needs no building. Then
+   wait for the maintainer's choice on the requests.
+5. **Implement what was chosen**. **One issue at a time**, each with its own patch version and commit, unless the
+   maintainer asks otherwise, following "Releasing a change" in `docs/MAINTAINING.md`: change the skill or helper, add or
    update tests in `tests/`, raise the version, run the tests and the validator. Remove the checks of settled issues
    from `open-checks.json`, and add one for a change that only a real project can prove.
-6. **Report** what changed and which issues it answers. Commit, push, comment on or close an issue only when the
+6. **Report** what changed and which issues it answers. List every issue and result that is still open, also those that
+   came in during the work. Commit, push, comment on or close an issue only when the
    maintainer asks.
