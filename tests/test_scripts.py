@@ -621,6 +621,20 @@ The user read this text and approved posting it. Quotes from project files: none
         self.assertIn(f"posted {repo_issue}", self.feedback("list").stdout)
         self.assertTrue(template.exists())
 
+    def test_list_leaves_out_the_working_files_of_other_skills(self):
+        folder = self.temp_dir() / "project-agents"
+        folder.mkdir()
+        report = folder / "webshop-improve-2026-12-22.md"
+        report.write_text("| Agent | Date |\n|---|---|\n\n## Summary\n\nThirteen findings.\n", encoding="utf-8")
+        self.assertIn("No drafts in", self.feedback("list").stdout)
+        self.new_draft()
+        (folder / "by-hand.md").write_text(self.CLEAN, encoding="utf-8")     # a draft under a name of its own
+        listed = self.feedback("list").stdout
+        self.assertEqual(listed.count("state: "), 2, listed)
+        self.assertIn("by-hand.md", listed)
+        self.assertNotIn(report.name, listed)
+        self.assertTrue(report.exists())
+
     def test_new_removes_unfilled_templates_older_than_a_day(self):
         import os
         stale, fresh = self.new_draft(), self.new_draft("idea")

@@ -197,3 +197,6 @@ The descriptions Claude chooses from are the same as in 1.12.0, so this is not n
 Version 1.14.1 takes the word "audits" out of the description of `improve-agents`. On Haiku, the same day,
 `trigger-generate-audit` passes 8 of 8 runs with the new text and 2 of 8 with the old one; the other seven cases pass
 three out of three. Not run again on a larger model.
+
+Version 1.14.2 keeps other working files out of `feedback.py list`. Found on a real temp folder, where a report of
+`improve-agents` was listed as a draft; covered by a test.

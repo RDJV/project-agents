@@ -412,9 +412,16 @@ def similar_issues(title: str, repo: str) -> list[str]:
     return [found[n] for n in sorted(found, reverse=True)][:8]
 
 
+def is_draft(path: Path) -> bool:
+    """The other skills keep their working files in the same folder; a report there is no draft."""
+    if path.name.endswith(".body.md"):
+        return False
+    return path.name.startswith("feedback-") or bool(KIND_RE.search(path.read_text(encoding="utf-8", errors="replace")))
+
+
 def list_drafts() -> int:
     folder = drafts_dir()
-    drafts = [p for p in folder.glob("*.md") if not p.name.endswith(".body.md")] if folder.is_dir() else []
+    drafts = [p for p in folder.glob("*.md") if is_draft(p)] if folder.is_dir() else []
     if not drafts:
         print(f"No drafts in {folder.as_posix()}.")
         return 0
