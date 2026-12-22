@@ -149,8 +149,8 @@ Code version than 2.1.346, and the one approval screen and the removal route in 
 
 Version 1.12.0 adds the `choose-models` skill and `agent_models.py`. The script is covered by tests and was tried on
 two sample teams, a generated one and a hand-built one. The model facts were read from Anthropic's documentation on
-2026-12-22. Not yet run: the skill as a whole in a real session, its trigger case in the evals, and a session on
-Amazon Bedrock, Google Cloud or Microsoft Foundry.
+2026-12-22. Its trigger case in the evals passes on Haiku, three runs out of three. Not yet run: the skill as a whole
+in a real session, and a session on Amazon Bedrock, Google Cloud or Microsoft Foundry.
 
 1.12.0 also repairs the notice at session start for Windows without Git Bash, where the command of 1.11.0 did not
 parse. A test runs the hook command through the shells of the platform it runs on: Windows PowerShell 5.1 and Git
