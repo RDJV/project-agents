@@ -282,8 +282,14 @@ Token use of 3 sessions in C:/work/parcel-tracker, 2026-12-18 to 2026-12-21
 
 `Starts` is how often an agent ran; `Start size` is what one start loads before the agent does anything. `Largest` is
 the longest prompt of a single request, and `>100K` the share of requests above 100,000 tokens, where some models
-(Haiku) cost more per token. Run it before and after a change to see what the change did. It reads only numbers and names from the logs, never a prompt
-or an answer, and sends nothing anywhere. The numbers are token counts, not a bill, and the log format is internal
+(Haiku) cost more per token. Run it before and after a change to see what the change did.
+
+The totals say which agent is expensive, `--runs` says why: it lists each run with its largest prompt and the size of
+its prompt each time the main session resumed it. An agent that goes on with 300,000 tokens in its context reads them
+again on every request; a new one starts small. `--tools` gives the length of what each kind of tool call returned.
+
+The script prints only numbers and names, such as an agent or `npm test`, never the text of a prompt, an answer or a
+tool result, and sends nothing anywhere. The numbers are token counts, not a bill, and the log format is internal
 to Claude Code: when a release changes it, the script says it could not read the logs, and `/usage` is the source.
 `improve-agents` runs this for you.
 
@@ -515,7 +521,7 @@ noted. The scan asks git which instruction files it does not track (`git ls-file
 | `python …/scripts/team_status.py .` | The state of the team on one screen with the next step: what `/project-agents:status` shows. `--json` gives the same facts as JSON |
 | `python …/scripts/agent_models.py show .` | What each agent runs on, the advice with a cheaper and a stronger step, and what stands in the way. Uses the facts the plugin came with |
 | `python …/scripts/agent_models.py set . planner=opus/high --dry-run` | Shows what another model or effort would change. Without `--dry-run` it **writes** the agent files, the tables that name the model and the manifest |
-| `python …/scripts/usage_report.py . --sessions 10` | Tokens per agent from this project's recent session logs. `--session <id>` picks one session, `--json` gives JSON |
+| `python …/scripts/usage_report.py . --sessions 10` | Tokens per agent from this project's recent session logs. `--session <id>` picks one session, `--runs` lists each run and where it was resumed, `--tools` the length of tool output, `--json` gives JSON |
 | `python …/scripts/manifest.py check .` | What the plugin generated here, what you edited or deleted since, your stored choices, and the plugin version the team matches |
 | `python …/scripts/manifest.py changed .` | Which generated files differ from what the plugin wrote, and whether the team is up to date with the plugin |
 | `python …/scripts/manifest.py setting . feedback=never` | Stores a project setting, here: don't offer to send feedback. **Writes** the manifest. Without `KEY=VALUE` it only shows the settings |

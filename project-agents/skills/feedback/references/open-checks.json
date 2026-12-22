@@ -176,6 +176,28 @@
       "when": "The generated test-writer added or changed tests in this session, in a project with tests on more than one level.",
       "pass": "Every line under `Covered:` names a level, no new browser test covers what a lower level could have caught, every test of a bug fix and every moved, rewritten or faster test was seen failing, and the broken code was restored each time.",
       "evidence": "The number of test files per level; how many were seen failing, and how many of those were required."
+    },
+    {
+      "id": "resumed-agents-found",
+      "issue": 26,
+      "title": "The audit names agents that were resumed with a large context",
+      "run": "improve",
+      "team": "any",
+      "since": "1.15.3",
+      "when": "`usage_report.py --runs` listed at least one agent that got a new message at a prompt above 100,000 tokens.",
+      "pass": "A finding names those runs with their prompt sizes, and no finding is high on an estimate the logs could have confirmed or refuted.",
+      "evidence": "The number of such messages and the prompt sizes; the number of findings per severity, and how many rest on an estimate."
+    },
+    {
+      "id": "new-agent-per-round",
+      "issue": 26,
+      "title": "The workflow starts a new agent for a fix round or a re-check",
+      "run": "retro",
+      "team": "generated",
+      "since": "1.15.3",
+      "when": "The generated workflow ran a task with a fix round, a re-check or more than one group of steps.",
+      "pass": "Each of those went to a new agent, and an agent was resumed only to finish what it was doing.",
+      "evidence": "The runs per agent and the prompt size at each resume, from `usage_report.py --runs --session <id>`."
     }
   ]
 }

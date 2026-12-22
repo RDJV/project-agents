@@ -70,7 +70,8 @@ the ones listed (the number after `Blocking:`, `Should fix:` or `Findings:` says
 - `Status: blocked` or `needs decision`: stop that step. Resolve the question, asking the user when it is theirs to
   decide, then delegate again. Don't work around it.
 - `Scope: larger than planned`: pause and go back to the user with what the agent found before continuing.
-- `Verdict: changes required` (code-reviewer): fix the Blocking items and review again.
+- `Verdict: changes required` (code-reviewer): fix the Blocking items and review again, with a new reviewer
+  that gets those items and the diff.
 - `Security-sensitive: yes` (code-reviewer): run `security-dependency-checker`.
 - `Covered:` (test-writer): `not seen failing` on the test of a bug fix, or on a test that was moved, rewritten or made
   faster, means the proof is missing. Ask for it once; when it can't be given, name that test in the summary.
@@ -82,6 +83,11 @@ A return without its `Agent:`, `Status:` and `Report:` lines is incomplete: ask 
 format. An agent that reached its turn limit comes back marked as partial, or with no report at all: resume it once
 with "Deliver now: return your result in the fixed format and mark what you did not verify as not checked." If it
 stops again, narrow the task (fewer files, one question) or tell the user; don't start the same task from scratch.
+
+**A new agent or the same one.** Start a new agent for every new group of steps, every fix round and every re-check.
+Give it the path of the earlier report, the findings it has to deal with and the files or diff concerned. An agent that
+goes on carries everything it read before and pays for it on every request. Resume an agent only to finish what it was
+doing: it stopped at its turn limit, it left out a line or a proof, or it waits for the answer to its own question.
 
 ## Team
 
@@ -187,7 +193,7 @@ A reviewer whose trigger does not match is not run "to be sure".
 3. `security-dependency-checker`: only when a dependency manifest or lockfile changed, the diff touches
    security-sensitive code (auth, crypto, permissions, input parsing, secrets), or the reviewer reports
    `Security-sensitive: yes`. `Highest severity: critical` or `high` is blocking.
-4. Fix blocking findings and verify again. After two rounds with blocking findings left, stop and show the user what
+4. Fix blocking findings and verify again, each round with new agents (see "A new agent or the same one"). After two rounds with blocking findings left, stop and show the user what
    is still open.
 
 Before the summary, run the full check{{when part of it starts a container or loads the config for real: ; ask the user

@@ -42,7 +42,7 @@ The scripts are in `${CLAUDE_SKILL_DIR}/scripts/` (Python 3.8+, standard library
 | `apply_edits.py` | Apply the edits of an audit, an `improve-agents` run or a `streamline-agents` step, all or by finding id |
 | `team_status.py` | The state of the team on one screen with the next step; with `--hook`, the notice at session start. The `status` skill shows it |
 | `agent_models.py` | Show and change the model and effort per agent, in every file that has to agree. The `choose-models` skill runs it |
-| `usage_report.py` | Tokens per agent from this project's recent session logs: starts, the size of a start, totals. Numbers and names only |
+| `usage_report.py` | Tokens per agent from this project's recent session logs: starts, the size of a start, totals; per run and per kind of tool call with `--runs` and `--tools`. Numbers and names only |
 
 The scripts accept paths in any shell style (`C:\dir`, `C:/dir`, Git Bash `/c/dir`), so a path never has to be rewritten for the shell at hand. `scan_project.py . --commands` prints the commands for this machine with absolute, quoted paths that work in PowerShell and in Git Bash, plus the chained form for each shell (`;` in PowerShell, `&&` in bash); the scan output carries the same under `commands`.
 

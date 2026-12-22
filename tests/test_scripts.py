@@ -2528,6 +2528,93 @@ class UsageReport(TempProject):
         self.assertIn("No session logs found", missing.stdout)
 
 
+class UsagePerRun(TempProject):
+    """usage_report.py --runs and --tools: why an agent is expensive (#26)."""
+
+    def setUp(self):
+        super().setUp()
+        self.logs = self.root / "logs"
+        fixtures.write(self.logs, "aaaa1111.jsonl", self.request("m1", 40_000) + "\n")
+        self.agent("x1", "implementer", [
+            self.message("SECRET task"), self.request("r1", 20_000), self.request("r1", 20_000), self.request("r2", 300_000),
+            self.message("SECRET fix round", "coordinator"), self.request("r3", 301_000), self.request("r4", 302_000),
+            {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "SECRET summary"}},
+            self.request("r5", 50_000), self.message("SECRET last", "coordinator"), self.request("r6", 51_000)])
+        self.agent("x2", "implementer", [self.message("SECRET", "coordinator"), self.request("q1", 20_000)])
+
+    def message(self, text: str, kind: str | None = None) -> dict:
+        return {"type": "user", **({"origin": {"kind": kind}, "isMeta": True} if kind else {}),
+                "message": {"role": "user", "content": text}}
+
+    def request(self, message_id: str, prompt: int, *blocks) -> str:
+        return json.dumps({"type": "assistant", "timestamp": "2026-12-20T10:00:00.000Z", "message": {
+            "id": message_id, "model": "claude-sonnet-5-5", "content": list(blocks),
+            "usage": {"input_tokens": 0, "cache_read_input_tokens": prompt, "output_tokens": 1}}})
+
+    def agent(self, agent_id: str, name: str, lines: list) -> None:
+        fixtures.write(self.logs, f"aaaa1111/subagents/agent-{agent_id}.jsonl",
+                       "\n".join(line if isinstance(line, str) else json.dumps(line) for line in lines) + "\n")
+        fixtures.write(self.logs, f"aaaa1111/subagents/agent-{agent_id}.meta.json", json.dumps({"agentType": name}))
+
+    def text(self, *args) -> str:
+        result = run("usage_report.py", self.root, "--logs", self.logs, *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("SECRET", result.stdout)
+        return result.stdout
+
+    def test_a_run_shows_where_it_was_resumed_and_compacted(self):
+        runs = json.loads(self.text("--runs", "--json"))["runs"]
+        self.assertEqual([r["run"] for r in runs], ["x1", "x2"], "most cache reads first, the main session is no run")
+        self.assertEqual((runs[0]["requests"], runs[0]["start_tokens"], runs[0]["largest_prompt"]), (6, 20_000, 302_000))
+        self.assertEqual(runs[0]["resumed"], [{"prompt": 300_000, "requests_after": 3}, {"prompt": 50_000, "requests_after": 1}])
+        self.assertEqual(runs[0]["compacted_at"], [302_000])
+        self.assertEqual(runs[1]["resumed"], [], "the first message of a run is its task")
+        text = self.text("--runs")
+        self.assertIn("300K (3), 50K (1)", text)
+        self.assertIn("1 time(s) an agent got a new message while its prompt was above 100,000 tokens", text)
+
+    def test_the_report_is_the_same_without_the_options(self):
+        data = json.loads(self.text("--json"))
+        self.assertNotIn("runs", data)
+        self.assertNotIn("tool_output", data)
+        self.assertNotIn("Resumed at", self.text())
+
+    def test_tool_output_is_measured_per_kind_of_call(self):
+        def call(i, name, **given):
+            return {"type": "tool_use", "id": f"t{i}", "name": name, "input": given}
+        def result(i, content):
+            return {"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": f"t{i}", "content": content}]}}
+        self.agent("x3", "tester", [
+            self.request("a", 10, call(1, "Bash", command="cd /SECRET/app && TOKEN=SECRET npm run e2e -- --grep SECRET")),
+            result(1, "SECRET" * 100), self.request("b", 10, call(2, "Bash", command="npm run e2e")), result(2, "x" * 200),
+            self.request("c", 10, call(3, "Read", file_path="/SECRET")), result(3, [{"type": "text", "text": "y" * 5000}])])
+        rows = [r for r in json.loads(self.text("--tools", "--json"))["tool_output"] if r["agent"] == "tester"]
+        self.assertEqual(rows, [
+            {"agent": "tester", "call": "Read", "calls": 1, "chars": 5000, "median": 5000, "largest": 5000},
+            {"agent": "tester", "call": "Bash: npm e2e", "calls": 2, "chars": 800, "median": 600, "largest": 600}])
+        self.assertIn("Bash: npm e2e", self.text("--tools"))
+
+    def test_of_a_command_only_the_program_is_kept(self):
+        from usage_report import command_kind
+        for command, kind in {
+                "git diff HEAD~1 -- secret.txt": "git diff", "./mvnw -q test": "mvnw", "C:\\tools\\node.exe secret.js": "node",
+                "mysql secretdb": "mysql", "A=secret B=2 pytest -k secret": "pytest", "cd secret; ls secret": "ls",
+                "cat secret | grep x": "cat", "npx playwright test": "npx playwright", "npm SECRET": "npm",
+                "$SECRET run": "other", "": "other", "cd secret": "other", "(cd secret && npm test)": "npm test",
+                "for f in secret; do cat $f; done": "shell script"}.items():
+            self.assertEqual(command_kind(command), kind, command)
+
+    def test_the_texts_agree_on_when_to_start_a_new_agent(self):
+        template = (SCRIPTS.parent / "references" / "orchestrator-skill-template.md").read_text(encoding="utf-8")
+        improve = (PLUGIN / "skills" / "improve-agents" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**A new agent or the same one.** Start a new agent for every new group of steps, every fix round and every re-check.",
+                      " ".join(template.split()))
+        self.assertIn("a new group of steps, a fix round or a re-check", improve)
+        self.assertIn("--sessions 10 --runs --tools", improve)
+        self.assertIn("A finding that rests on an estimate is never high", improve)
+
+
 class TestingLeads(TempProject):
     """`testing` in the scan: leads on slow browser tests and on a test guide (#30)."""
 

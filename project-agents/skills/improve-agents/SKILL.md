@@ -60,13 +60,13 @@ Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task t
 2. For each agent record: name, version, `model`, `effort`, `tools` / `disallowedTools`, `skills`, `maxTurns`, description length (characters), system prompt length (lines), and its trigger wording. The scan has these per agent under `claude.agent_details` (`version`, `model`, `effort`, `tools`, `disallowed_tools`, `skills`, `omit_claude_md`, `max_turns`, `description_chars`, `prompt_lines`, `start_chars`); read the description itself in the agent file.
 3. Measure each CLAUDE.md in lines, and the size of the plugin's managed block inside it (`claude.claude_md_lines`, `claude.managed_block_lines`). Take from `claude.always_loaded` what loads into every subagent start: CLAUDE.md, the rule files without `paths` and their imports, in characters, how many agents load it (`agents_loading`: an agent with `omitClaudeMd` does not), and how many times their median prompt that is. `start_chars` per agent says what that agent loads at start besides its own prompt, and `claude.descriptions` what every main session loads for descriptions.
 4. Count report files under `<report dir>/<agent>/` and their typical length (`claude.reports`: count and median lines per agent of the team; an agent that has written no report is not listed). `<report dir>` is `settings.report_dir`, `docs/agents` by default; a project with a `settings.report_pattern` keeps its reports where that pattern says.
-5. Measure real usage before you ask for any. The session logs on this machine hold the token counts per agent, and this reads only numbers and names from them, never a prompt or an answer:
+5. Measure real usage before you ask for any. The session logs on this machine hold the token counts per agent, and this takes only numbers and names from them, never the text of a prompt, an answer or a tool result:
 
    ```bash
-   python "<scripts>/usage_report.py" . --sessions 10
+   python "<scripts>/usage_report.py" . --sessions 10 --runs --tools
    ```
 
-   It gives per agent the number of starts, the size of one start in tokens (`Start size`: what the agent loads before it does anything, the measured counterpart of the scan's `start_chars`), the totals per kind of token, and a share weighted by the usual price ratios. Pass the output to the helper as usage data. Say once what it is: counts from logs whose format is internal to Claude Code, not a bill. When it finds no logs (another machine, sessions started in another folder) or names a log it could not read, say so and fall back to asking.
+   It gives per agent the number of starts, the size of one start in tokens (`Start size`: what the agent loads before it does anything, the measured counterpart of the scan's `start_chars`), the totals per kind of token, and a share weighted by the usual price ratios. The totals say which agent is expensive; `--runs` says why: per run its largest prompt, and the size of its prompt each time the main session resumed it, with the number of requests after that. `--tools` gives the length of what each kind of tool call returned. Pass the output to the helper as usage data. Say once what it is: counts from logs whose format is internal to Claude Code, not a bill. When it finds no logs (another machine, sessions started in another folder) or names a log it could not read, say so and fall back to asking.
 6. Ask the user once for what the logs can't show, and continue without it if they skip:
    - which agents they feel run too often or return too much
    - only when step 5 gave no numbers: the attribution and recommendation rows from `/usage`, last 7 days (press `w` in `/usage`; the rows exist on subscription plans, so a user on API billing has none), and the output of `/context` in a fresh session
@@ -99,7 +99,11 @@ Mark these findings as **upgrade** in the proposal, with the plugin version that
 
 ## Step 3: Check token use
 
-Flag each finding as **high**, **medium** or **low** by expected saving.
+Flag each finding as **high**, **medium** or **low** by expected saving. The severities below are the most a finding can get; its evidence can lower them:
+
+- **Measured before estimated.** When there are logs, look the cause up in them before you name it: `--tools` for the length of a command's output, `--runs` for the size of the prompt. A finding that rests on an estimate is never high, and when the logs contradict the estimate there is no finding.
+- **A narrower trigger is tested on past runs.** Say how many of the measured `Starts` it would have skipped, judged by the dates and subjects of the agent's reports and the commits of those days. When that is none, it saves nothing: no finding about tokens. When it can't be judged, write "not tested on past runs", and the finding is medium at most.
+- Without any logs, say so once; the severities then stand as listed.
 
 **Model and effort**
 
@@ -130,6 +134,7 @@ Flag each finding as **high**, **medium** or **low** by expected saving.
 
 - Triggers that fire on any change ("after every edit"). Narrow them: reviewers after a completed implementation step with a non-trivial diff, not for typos, comments, formatting or docs-only changes. High.
 - Security checker running on every change instead of on dependency manifests, lockfiles and security-sensitive code (auth, crypto, permissions, input parsing), or on reviewer escalation. High.
+- An agent that is resumed with a large context (`--runs`: a message at a prompt above 100K tokens) for a new group of steps, a fix round or a re-check. It reads all of that again on every request, and may be compacted halfway. Name the runs with their prompt sizes, the requests after each message, and their share of the agent's cache reads. Compare with a new agent: its `Start size` plus the files it has to read. High when such runs hold a third or more of the agent's cache reads, otherwise medium. The change goes into the workflow skill: a new agent per round, with the report, the findings it has to deal with and the diff. A short resume is no finding: an agent that stopped at its turn limit, or one that left out a line of its return.
 - Two agents with nearly the same description: delegation becomes unpredictable and both may run. Merge. Medium.
 - No `maxTurns` on read-only agents. Suggest a cap (reviewers and checkers 15; planner and error investigator 50, 80 in a workspace) so a stuck agent stops. Low.
 - A read-only agent whose prompt has no rule to finish with a result: at its turn limit it may come back with nothing, and the main session pays for a resume or a second run. Above all the planner and the error investigator, whose result is the product. Propose the deliver step of `references/agent-contracts.md` (in a hand-built agent, in the project's own words), with reads that don't depend on each other done in one turn; a cap of 30 or less on such an agent makes it Medium, otherwise Low.

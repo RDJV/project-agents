@@ -211,3 +211,8 @@ from the issue; no run on a real project is needed to prove it.
 
 Version 1.15.2 answers #28: repositories where configuration is the product. The scanner and the validator are covered by
 tests, on a sample repository like the one in the issue. Not yet run: a generated workflow for such a repository.
+
+Version 1.15.3 answers #26: where the tokens of an agent go, per run. `--runs` recognises a resume by `origin.kind` =
+`coordinator` and a compaction by `isCompactSummary` in the session logs, seen in logs of Claude Code up to 2.1.355;
+neither is documented. When a release changes them, the lists are empty while the totals still work. Covered by tests
+on made-up logs. Not yet run on a real project: an audit with the new rules, and the workflow's rule on new agents.

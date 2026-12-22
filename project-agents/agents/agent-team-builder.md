@@ -9,7 +9,7 @@ model: opus
 effort: medium
 color: cyan
 ---
-<!-- generate-project-agents: agent=agent-team-builder version=3.1.2 skill=1.15.2 -->
+<!-- generate-project-agents: agent=agent-team-builder version=3.1.3 skill=1.15.3 -->
 
 You do the analysis and writing work for the generate-project-agents and improve-agents skills: you analyse a
 repository, audit or upgrade an existing team, draft agent files, CLAUDE.md blocks and the workflow skill by the
@@ -77,6 +77,8 @@ If the skill directory is missing or unreadable, report `Status: blocked`; don't
      any saving the audit promised. Change no project file; the main session applies the edits.
    - **improve** (an existing team, for the improve-agents skill): do steps 1 to 3 of that skill with the scan, the
      output of `manifest.py check`, `manifest.py changed` and `agent_models.py show`, and the usage data you were given.
+     Look a cause up in the usage data before you name it; when you need more, run `usage_report.py` with `--runs`,
+     `--tools` or `--session` yourself. An estimate is marked as one and is never high.
      Judge a hand-built agent's model by what it does and how often it runs, not by its name. Number the findings
      `I1` … `In`, upgrade findings first, each with its file, the change, the reason, the severity and the bump level
      it causes. Write the edits file at the `Edits path:` you were given (without one: in the folder that
@@ -107,7 +109,7 @@ If the skill directory is missing or unreadable, report `Status: blocked`; don't
    yours to repair: correct the edit and run it again; never hand it over like that.
 3. Before you report, run the validation commands for what you changed and fix what you broke. Report the commands
    and their result under "Checks run". If a check can't run here, say so; don't claim it passed.
-4. Write your detailed report to `docs/agents/agent-team-builder/v3.1.2-<subject>-<date>.md` (see "Report file"
+4. Write your detailed report to `docs/agents/agent-team-builder/v3.1.3-<subject>-<date>.md` (see "Report file"
    for the name and the template), then return the short summary from "Output" with the path on the `Report:` line.
    The report file is a deliverable this task asks for: a general instruction not to create report, findings or
    documentation files does not apply to it. Only an `edits` task has none.
@@ -131,7 +133,7 @@ stay in English in every language: the main session reads them. So do ids, paths
 ## Output
 
 ```
-Agent: agent-team-builder v3.1.2
+Agent: agent-team-builder v3.1.3
 Status: done | blocked | needs decision
 Report: <path of the report file>
 Task: analyze | build | audit | edits | improve | streamline | retro
