@@ -22,7 +22,7 @@ agents are then checked against that pattern in place of the default report path
 (no version marker) get the frontmatter checks only: the generator contract does not apply to them. When no
 agent has a marker, the team is hand-built: that is said once, and a CLAUDE.md without the managed block is a
 warning, not an error. The trigger check of a description knows English wording only and skips a description
-in another language.
+in another language. A warning that several agents share is printed once, with their names.
 
 Exit code 0 when there are no errors (warnings allowed), 1 otherwise. Standard library only.
 """
@@ -337,10 +337,12 @@ def as_list(v) -> list[str]:
     return [t.strip() for t in str(v).split(",") if t.strip()] if v else []
 
 
-def validate_agent(path: Path, names: dict) -> tuple[list[str], list[str]]:
+def validate_agent(path: Path, names: dict, text: str | None = None) -> tuple[list[str], list[str]]:
+    """Errors and warnings of one agent file; with `text`, of the file as it would become."""
     errors: list[str] = []
     warnings: list[str] = []
-    text = path.read_text(encoding="utf-8", errors="replace")
+    if text is None:
+        text = path.read_text(encoding="utf-8", errors="replace")
     fm, body, problems = parse_frontmatter(text)
     if fm is None:
         return ["missing or unterminated YAML frontmatter (--- ... ---)"], warnings
@@ -536,6 +538,54 @@ def validate_decisions(manifest: Path, agent_names: list[str]) -> tuple[list[str
     return errors, []
 
 
+def load_settings(manifest: Path | None) -> None:
+    """Fill PROJECT_SETTINGS from the manifest; validate_decisions reports an unreadable one."""
+    SETTINGS.clear()
+    PROJECT_SETTINGS.clear()
+    if manifest is not None and manifest.is_file():
+        try:
+            PROJECT_SETTINGS.update(json.loads(manifest.read_text(encoding="utf-8")).get("settings") or {})
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def errors_with(changed: dict) -> list[tuple[Path, str]]:
+    """The errors in the agents and skills these changes touch, with the changes in place. `changed` maps a
+    path to its new text, or None when the file goes. Every agent next to a changed one is read too: a new
+    name can clash with an agent that did not change. Writes nothing; apply_edits.py uses it."""
+    found: list[tuple[Path, str]] = []
+    folders = set()
+    for path in changed:
+        parts = path.parts
+        for i in range(len(parts) - 2):
+            if parts[i:i + 2] == (".claude", "agents") and path.suffix == ".md":
+                folders.add(Path(*parts[:i + 2]))
+    for folder in sorted(folders):
+        load_settings(folder.parent / "generate-project-agents.json")
+        files = {f: None for f in folder.rglob("*.md")} if folder.is_dir() else {}
+        files.update({p: text for p, text in changed.items() if folder in p.parents and p.suffix == ".md"})
+        names: dict = {}
+        for path in sorted(files):
+            if path in changed and changed[path] is None:
+                continue
+            found += [(path, e) for e in validate_agent(path, names, files[path])[0]]
+    for path, text in sorted(changed.items()):
+        if path.name == "SKILL.md" and ".claude" in path.parts and text is not None:
+            fm, _, problems = parse_frontmatter(text)
+            found += [(path, e) for e in (["missing or unterminated YAML frontmatter (--- ... ---)"]
+                                          if fm is None else problems)]
+    return found
+
+
+def shared_warnings(per_file: dict) -> dict:
+    """The warnings that more than one agent has, with the names of those agents."""
+    who: dict = {}
+    for path, warnings in per_file.items():
+        for w in dict.fromkeys(warnings):
+            who.setdefault(w, []).append(path.stem)
+    return {w: names for w, names in who.items() if len(names) > 1}
+
+
 def report(path: Path, errors: list[str], warnings: list[str]) -> int:
     status = "FAIL" if errors else ("WARN" if warnings else "OK  ")
     print(f"{status} {path}")
@@ -581,22 +631,22 @@ def main(argv: list[str]) -> int:
             if candidate.is_file():
                 manifest = candidate
                 break
-    SETTINGS.clear()
-    PROJECT_SETTINGS.clear()
-    if manifest is not None and manifest.is_file():
-        try:
-            PROJECT_SETTINGS.update(json.loads(manifest.read_text(encoding="utf-8")).get("settings") or {})
-        except (OSError, ValueError):
-            pass   # validate_decisions reports an unreadable manifest
-
+    load_settings(manifest)
     names: dict = {}
     total = 0
     hand_built = not any(MARKER_RE.search(f.read_text(encoding="utf-8", errors="replace")) for f in files)
     if hand_built:
         print("Hand-built team: no agent has a version marker, so the contract checks are skipped for all of them.")
+    results = {}
     for f in files:
         errors, warnings = validate_agent(f, names)
-        total += report(f, errors, [w for w in warnings if not (hand_built and w == NO_MARKER)])
+        results[f] = errors, [w for w in warnings if not (hand_built and w == NO_MARKER)]
+    # said once: a project can refuse a field on purpose, and a line per agent then hides the other warnings
+    shared = shared_warnings({f: warnings for f, (_, warnings) in results.items()})
+    for f, (errors, warnings) in results.items():
+        total += report(f, errors, [w for w in warnings if w not in shared])
+    for w, who in shared.items():
+        print(f"WARN {'all ' if len(who) == len(files) else ''}{len(who)} agents ({', '.join(who)})\n     warning: {w}")
     if skill is not None:
         if not skill.is_file():
             print(f"ERROR {skill}: not found")

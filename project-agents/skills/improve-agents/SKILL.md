@@ -105,6 +105,7 @@ Flag each finding as **high**, **medium** or **low** by expected saving.
 
 - No `model` field: the agent inherits the main session's model, often the most expensive one. Always set it explicitly. High.
 - No `effort` field: inherits the session effort. Set it explicitly. Medium.
+- Not a finding, for `model`, `effort`, `maxTurns` or any other field: a key the project refuses on purpose. A guard test (`claude.guard_tests`, the `reads` leads) with a fixed list of allowed keys shows that. Say it in one line, and leave the validator's warning about that key for what it is.
 - Model heavier than the role needs. The defaults and their reasons are the `roles` in `../choose-models/references/models.json`, the one source both skills use; `agent_models.py show` puts them next to each agent. Compare the **work**, not only the role's name:
   - A generated agent: its role is known. Heavier than the advice, and no choice of the user, is a finding.
   - A hand-built agent: read what it does and how often it runs before you call its model too heavy. A role marked `?`, `which role?` or `by its name only` is a lead. When the job is wider than the role behind the advice (one deep review per finished change, where `code-reviewer` is a short checklist after every step), there is no finding: name the `choose-models` skill, which weighs it with the user. When it really is the same narrow job, it is a finding, with that job as the evidence.
@@ -159,6 +160,8 @@ Then the unified diff per file. The helper wrote an edits file in the temp folde
 ```bash
 python "<scripts>/apply_edits.py" . <edits file> --dry-run
 ```
+
+The dry run also checks the agents as they would become. A finding that fails with `would break <file>` never goes to the user like that: have its edit corrected first (the helper, or you), and show the new dry run.
 
 Findings on files that are the user's (hand-edited, not in the manifest, an override) are in the table without an edit, marked as "your choice". Some findings belong together, because the CLAUDE.md block and the workflow skill restate an agent's trigger: say which ids go as a group, and don't apply a row of the block without its agent's finding. If there is usage data (the usage report, or pasted `/usage` rows), tie the top findings to the rows they explain: an agent with many starts to its trigger, a large `Start size` to what it loads. Say per agent which version step the approved changes cause (old → new). End with the two or three changes you would apply first.
 

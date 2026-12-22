@@ -33,6 +33,9 @@ the audit report never refers to it. A note follows when the file is inside ROOT
 - `requires` names, per finding, the findings it can't be applied without (A4 moves text that only A7
   cleans up after). A finding whose requirement is not selected, or failed, is not applied, and the
   message names the missing id. Leave it out when every finding stands on its own.
+- The agents and skills are checked as they would become, with the checks of validate_agents.py. A finding that
+  puts a new error in one fails, with --dry-run too, and the message names the file and the error. Errors that
+  were there before don't count.
 - Every changed file is listed with its size in characters before and after, so a promised saving can
   be compared with the real one.
 - Nothing is written unless every selected edit can be applied; --skip-failed applies the findings that
@@ -46,11 +49,14 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _paths import norm_path, utf8_stdio  # noqa: E402
+from validate_agents import errors_with  # noqa: E402
 
 
 class EditError(Exception):
@@ -114,6 +120,30 @@ def apply_one(edit: dict, root: Path, state: dict) -> None:
     entry[0] = entry[0].replace(old, new)
 
 
+def error_key(error: tuple) -> tuple:
+    """An error without the text it quotes, so an old error is not taken for a new one when that text changes."""
+    return error[0], re.sub(r"\(found .*", "", error[1], flags=re.S)
+
+
+def first_break(steps: list, state: dict, root: Path) -> tuple | None:
+    """The findings that put a new error in an agent or skill, and that error; None when nothing breaks.
+    Only an error that is still there at the end counts: a later edit may complete an earlier one."""
+    if not steps:
+        return None
+    original = {path: read(path)[0] if existed else None for path, (_, _, existed) in state.items()}
+    after = [errors_with({**original, **texts}) for _, texts in steps]
+    old = Counter(map(error_key, errors_with(original)))
+    keys = [Counter(map(error_key, errors)) for errors in after]
+    new = [e for e in after[-1] if keys[-1][error_key(e)] > old[error_key(e)]]
+    if not new:
+        return None
+    key, i = error_key(new[0]), len(steps) - 1
+    while i and keys[i - 1][key] > old[key]:
+        i -= 1
+    path, message = new[0]
+    return steps[i][0], f"would break {path.relative_to(root).as_posix()}: {message}"
+
+
 def edit_ids(edit: dict) -> list[str]:
     ids = edit.get("for") if "for" in edit else edit.get("id")
     return [str(i) for i in (ids if isinstance(ids, list) else [ids]) if i]
@@ -170,44 +200,63 @@ def main(argv: list[str]) -> int:
     for fid in selected:
         place(fid)
 
-    state: dict = {}
-    applied: list[str] = []
-    for fid in ordered:
-        missing = [n for n in requires.get(fid, []) if n not in applied and n != fid]
-        if missing:
-            need = missing[0]
-            why = ("is not in the edits file" if need not in known else
-                   "was not selected (add it to --ids)" if need not in selected else "was not applied")
-            results[fid] = f"failed: requires {need}, which {why}"
-            continue
-        trial = {k: list(v) for k, v in state.items()}
-        try:
-            for e in edits:
-                if fid in edit_ids(e):
-                    apply_one(e, root, trial)
-        except EditError as exc:
-            results[fid] = f"failed: {exc}"
-            continue
-        state = trial
-        applied.append(fid)
-        results[fid] = "applied"
-    warnings: list[str] = []
-    for e in follow_up:
-        ids = edit_ids(e)
-        hit = [i for i in ids if i in applied]
-        if not hit:
-            continue
-        trial = {k: list(v) for k, v in state.items()}
-        try:
-            apply_one(e, root, trial)
-        except EditError as exc:
-            warnings.append(f"follow-up edit not applied: {exc}")
-            continue
-        state = trial
-        if len(hit) < len(ids):
-            left = ", ".join(i for i in ids if i not in applied)
-            warnings.append(f"{e.get('file')}: this follow-up text was written for {', '.join(ids)}, but {left} "
-                            f"was not applied; check the entry")
+    def build(broken: dict) -> tuple:
+        """Apply the selected findings in memory, without the ones that were found to break a file."""
+        state: dict = {}
+        outcome: dict[str, str] = dict(results)
+        applied: list[str] = []
+        warnings: list[str] = []
+        steps: list[tuple] = []      # after each step: the findings behind it, and every file's text
+        for fid in ordered:
+            if fid in broken:
+                outcome[fid] = f"failed: {broken[fid]}"
+                continue
+            missing = [n for n in requires.get(fid, []) if n not in applied and n != fid]
+            if missing:
+                need = missing[0]
+                why = ("is not in the edits file" if need not in known else
+                       "was not selected (add it to --ids)" if need not in selected else "was not applied")
+                outcome[fid] = f"failed: requires {need}, which {why}"
+                continue
+            trial = {k: list(v) for k, v in state.items()}
+            try:
+                for e in edits:
+                    if fid in edit_ids(e):
+                        apply_one(e, root, trial)
+            except EditError as exc:
+                outcome[fid] = f"failed: {exc}"
+                continue
+            state = trial
+            applied.append(fid)
+            outcome[fid] = "applied"
+            steps.append(([fid], {k: v[0] for k, v in state.items()}))
+        for e in follow_up:
+            ids = edit_ids(e)
+            hit = [i for i in ids if i in applied]
+            if not hit:
+                continue
+            trial = {k: list(v) for k, v in state.items()}
+            try:
+                apply_one(e, root, trial)
+            except EditError as exc:
+                warnings.append(f"follow-up edit not applied: {exc}")
+                continue
+            state = trial
+            steps.append((hit, {k: v[0] for k, v in state.items()}))
+            if len(hit) < len(ids):
+                left = ", ".join(i for i in ids if i not in applied)
+                warnings.append(f"{e.get('file')}: this follow-up text was written for {', '.join(ids)}, but {left} "
+                                f"was not applied; check the entry")
+        return state, outcome, applied, warnings, steps
+
+    broken: dict[str, str] = {}
+    while True:
+        state, outcome, applied, warnings, steps = build(broken)
+        culprit = first_break(steps, state, root)
+        if culprit is None:
+            break
+        broken.update({fid: culprit[1] for fid in culprit[0]})
+    results = outcome
 
     failed = [i for i, r in results.items() if r != "applied"]
     dry = "--dry-run" in flags

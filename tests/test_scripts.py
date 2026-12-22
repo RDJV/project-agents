@@ -325,6 +325,9 @@ class MigrationConfigs(TempProject):
 
 
 class ApplyEdits(TempProject):
+    NEW_AGENT = ("---\nname: nieuw\ndescription: Gebruik deze agent nadat de prijsregels zijn gewijzigd.\n---\n"
+                 + "Controleert de prijsregels van dit project en meldt wat niet klopt. " * 2 + "\n")
+
     def setUp(self):
         super().setUp()
         self.agent = fixtures.write(self.root, ".claude/agents/reviewer.md",
@@ -338,7 +341,7 @@ class ApplyEdits(TempProject):
             "edits": [
                 {"id": "A1", "file": ".claude/agents/reviewer.md", "old": "npm run lint", "new": "pnpm lint"},
                 {"id": "A2", "file": ".claude/agents/reviewer.md", "old": "npm run test", "new": "pnpm test"},
-                {"id": "A3", "file": ".claude/agents/nieuw.md", "create": True, "new": "nieuw\n"},
+                {"id": "A3", "file": ".claude/agents/nieuw.md", "create": True, "new": self.NEW_AGENT},
                 {"id": "A4", "file": ".claude/agents/oud.md", "delete": True},
             ],
             "follow_up": [
@@ -387,7 +390,7 @@ class ApplyEdits(TempProject):
         result = run("apply_edits.py", self.root, self.edits)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("pnpm test", self.agent.read_text(encoding="utf-8"))
-        self.assertEqual((self.root / ".claude/agents/nieuw.md").read_text(encoding="utf-8"), "nieuw\n")
+        self.assertEqual((self.root / ".claude/agents/nieuw.md").read_text(encoding="utf-8"), self.NEW_AGENT)
         self.assertFalse((self.root / ".claude/agents/oud.md").exists())
         self.assertIn("reviewer 1.3: A1, A2", (self.root / ".claude/CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertNotIn("warning", result.stdout)
@@ -462,7 +465,7 @@ class ApplyEdits(TempProject):
         self.assertIn("Size per file:", result.stdout)
         before = len(self.agent.read_bytes().decode("utf-8").replace("\r\n", "\n"))
         self.assertRegex(result.stdout, rf"\.claude/agents/reviewer\.md: {before} → \d+ characters \([+-]\d+%\)")
-        self.assertIn(".claude/agents/nieuw.md: new, 6 characters", result.stdout)
+        self.assertIn(f".claude/agents/nieuw.md: new, {len(self.NEW_AGENT)} characters", result.stdout)
         self.assertIn(".claude/agents/oud.md: deleted, was 4 characters", result.stdout)
 
     def test_files_outside_the_root_and_unknown_ids_are_refused(self):
@@ -474,6 +477,117 @@ class ApplyEdits(TempProject):
         result = run("apply_edits.py", self.root, self.edits, "--ids", "A9")
         self.assertEqual(result.returncode, 1)
         self.assertIn("A9: not in the edits file", result.stdout)
+
+
+class EditsThatBreakAnAgent(TempProject):
+    """apply_edits.py checks the agents as they would become (#27)."""
+
+    GOOD = "description: Use proactively after a finished step, before the commit, to review the diff."
+    BAD = "description: Reviewer: use proactively after a finished step, before the commit."
+
+    def setUp(self):
+        super().setUp()
+        self.file = ".claude/agents/reviewer.md"
+        self.agent = self.write_agent("reviewer")
+
+    def write_agent(self, name: str, extra: str = "") -> Path:
+        return fixtures.write(self.root, f".claude/agents/{name}.md",
+                              f"---\nname: {name}\n{self.GOOD}\ntools: Read\n{extra}---\n" + "Reviews the diff. " * 8 + "\n")
+
+    def edit(self, *edits, **more) -> Path:
+        path = self.root / "x.edits.json"
+        path.write_text(json.dumps({"edits": list(edits), **more}), encoding="utf-8")
+        return path
+
+    def bad(self, fid: str = "I2") -> dict:
+        return {"id": fid, "file": self.file, "old": self.GOOD, "new": self.BAD}
+
+    def tools(self, fid: str = "I1") -> dict:
+        return {"id": fid, "file": self.file, "old": "tools: Read", "new": "tools: Read, Grep"}
+
+    def test_the_dry_run_names_the_finding_the_file_and_the_error(self):
+        edits = self.edit(self.tools(), self.bad())
+        before = tree(self.root)
+        result = run("apply_edits.py", self.root, edits, "--dry-run")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("I1: would apply", result.stdout)
+        self.assertIn("I2: failed: would break .claude/agents/reviewer.md: 'description' contains ': '", result.stdout)
+        self.assertNotIn(self.BAD, result.stdout)
+        self.assertEqual(run("apply_edits.py", self.root, edits).returncode, 1)
+        self.assertEqual(tree(self.root), before, "nothing is written")
+        run("apply_edits.py", self.root, edits, "--skip-failed")
+        text = self.agent.read_text(encoding="utf-8")
+        self.assertIn("tools: Read, Grep", text)
+        self.assertIn(self.GOOD, text)
+
+    def test_a_quoted_description_is_fine(self):
+        edits = self.edit(dict(self.bad(), new=f'description: "{self.BAD[13:]}"'))
+        result = run("apply_edits.py", self.root, edits, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("I2: would apply", result.stdout)
+
+    def test_an_error_that_was_there_before_does_not_block_an_edit(self):
+        self.write_agent("reviewer", extra="maxTurns: none\n")
+        fixtures.write(self.root, ".claude/agents/other.md", "no frontmatter\n")
+        result = run("apply_edits.py", self.root, self.edit(
+            self.tools(), {"id": "I3", "file": self.file, "old": "maxTurns: none", "new": "maxTurns: many"}), "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_only_the_end_result_counts(self):
+        first = {"id": "I1", "file": self.file, "old": self.GOOD, "new": self.BAD}
+        second = {"id": "I2", "file": self.file, "old": self.BAD, "new": "description: >-\n  " + self.BAD[13:]}
+        edits = self.edit(first, second, requires={"I2": ["I1"]})
+        self.assertEqual(run("apply_edits.py", self.root, edits, "--dry-run").returncode, 0)
+        self.assertIn("I1: failed: would break", run("apply_edits.py", self.root, edits, "--ids", "I1", "--dry-run").stdout)
+        result = run("apply_edits.py", self.root, self.edit(self.tools(), follow_up=[
+            {"for": ["I1"], "file": self.file, "old": self.GOOD, "new": self.BAD}]), "--dry-run")
+        self.assertIn("I1: failed: would break", result.stdout)
+
+    def test_a_dependent_goes_with_the_finding_that_breaks(self):
+        result = run("apply_edits.py", self.root, self.edit(self.bad(), self.tools(), requires={"I1": ["I2"]}), "--dry-run")
+        self.assertIn("I1: failed: requires I2, which was not applied", result.stdout)
+
+    def test_a_new_agent_with_a_name_in_use_and_a_broken_skill_are_refused(self):
+        self.write_agent("zebra")
+        skill = {"id": "I4", "file": ".claude/skills/base/SKILL.md", "create": True,
+                 "new": "---\nname: base\ndescription: Rules: for every agent\n---\nText\n"}
+        clash = {"id": "I5", "file": ".claude/agents/checker.md", "create": True,
+                 "new": self.agent.read_text(encoding="utf-8").replace("name: reviewer", "name: zebra")}
+        result = run("apply_edits.py", self.root, self.edit(skill, clash, self.tools()), "--dry-run")
+        self.assertIn("I4: failed: would break .claude/skills/base/SKILL.md", result.stdout)
+        self.assertIn("I5: failed: would break .claude/agents/zebra.md: name 'zebra' is also used by checker.md", result.stdout)
+        self.assertIn("I1: would apply", result.stdout)
+
+    def test_the_projects_report_pattern_is_known(self):
+        text = fixtures.current_agent().replace("docs/agents/code-reviewer/v1.0.0-<subject>-<date>.md",
+                                                "docs/code-reviewer/<date>-<subject>.md")
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", text)
+        fixtures.write(self.root, ".claude/generate-project-agents.json",
+                       json.dumps({"settings": {"report_pattern": "docs/<agent>/<date>-<subject>.md"}}))
+        edits = self.edit({"id": "I1", "file": ".claude/agents/code-reviewer.md", "old": "maxTurns: 15", "new": "maxTurns: 20"},
+                          {"id": "I2", "file": ".claude/agents/code-reviewer.md",
+                           "old": "docs/code-reviewer/<date>-<subject>.md", "new": "docs/<subject>.md"})
+        result = run("apply_edits.py", self.root, edits, "--dry-run")
+        self.assertIn("I1: would apply", result.stdout)
+        self.assertIn("report path must be 'docs/code-reviewer/<date>-<subject>.md'", result.stdout)
+
+    def test_the_skills_and_the_helper_know_the_refusal(self):
+        self.assertIn("would break {", (SCRIPTS / "apply_edits.py").read_text(encoding="utf-8"))
+        for file in ("skills/improve-agents/SKILL.md", "agents/agent-team-builder.md",
+                     "skills/generate-project-agents/references/existing-team.md"):
+            text = " ".join((PLUGIN / file).read_text(encoding="utf-8").split())
+            self.assertIn("would break <file>`", text, file)
+
+    def test_a_warning_that_agents_share_is_said_once(self):
+        for name in ("planner", "tester"):
+            self.write_agent(name)
+        self.write_agent("explorer", extra="effort: low\n")
+        result = run("validate_agents.py", self.root / ".claude" / "agents")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.count("no 'effort'"), 1)
+        self.assertIn("WARN 3 agents (planner, reviewer, tester)\n     warning: no 'effort'", result.stdout)
+        self.assertEqual(result.stdout.count("without 'maxTurns'"), 1)
+        self.assertIn("WARN all 4 agents (explorer, planner, reviewer, tester)", result.stdout)
 
 
 class PathStyles(unittest.TestCase):

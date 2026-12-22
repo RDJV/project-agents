@@ -205,3 +205,6 @@ Version 1.15.0 answers #30: the test level is chosen in the plan and checked by 
 test of a bug fix or a moved, rewritten or faster test is seen failing first. The scanner's `testing` leads are covered
 by tests, and other tests hold the texts to each other. Not yet run on a real project: a generated team with these
 parts; `test-level-and-proof` in `open-checks.json` waits for it.
+
+Version 1.15.1 answers #27: the dry run refuses an edit that would break an agent. Covered by tests, among them the case
+from the issue; no run on a real project is needed to prove it.

@@ -417,6 +417,8 @@ applied findings leaves one new file in the project: the audit report.
    - **Moved or new text follows the language of the file it lands in.** A section that moves from an English
      CLAUDE.md into a Dutch skill arrives in Dutch: the translation is part of the edit's `new` text, not an open
      point for the main session. Commands, paths, ids and fixed lines stay as they are.
+   - **Validity.** The dry run checks the agents and skills as they would become, and refuses a finding that `would
+     break <file>`. Correct that edit before the user sees the proposal.
    - **Sizes.** The dry run lists every changed file with its characters before and after. When the audit promised a
      saving, the helper puts the measured number next to it in its report, and says so when they differ.
 3. Show the user what will change, then apply:
