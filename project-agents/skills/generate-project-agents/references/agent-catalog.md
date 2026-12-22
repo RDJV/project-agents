@@ -45,7 +45,7 @@ If the user wants report-only roles to be strictly unable to write (accepting th
 
 Turns a ticket, feature request or bug report into an implementation plan: affected repos/modules and files, approach, risks, test strategy, open questions, and a step list where each step names the agent or the main session that should do it. It does not edit code; `Write` is for its report file. Bash is there for read-only inspection (`git log`, `git diff`, listing build files).
 
-Include in its prompt: the repo map (workspace mode), architecture conventions found in the scan, where tests live and how they run, and the list of the other agents with one line each, so the plan can assign steps to them. In workspace mode also: when a step changes a package or API that other repos consume, the plan adds a test step in each consuming repo.
+Include in its prompt: the repo map (workspace mode), architecture conventions found in the scan, where tests live and how they run, and the list of the other agents with one line each, so the plan can assign steps to them. When the project has tests on more than one level, also the levels with one line each and this rule: per behavior the lowest level that can catch the fault, and in the report the reason for every browser test. The plan is where the level is chosen; the test-writer only corrects it. In workspace mode also: when a step changes a package or API that other repos consume, the plan adds a test step in each consuming repo.
 
 ### code-reviewer
 
@@ -60,7 +60,7 @@ Include in its prompt: the repo map (workspace mode), architecture conventions f
 
 Include when: almost always. Reviews the current diff against the plan and the project's conventions, and reports only problems that affect correctness, security, maintainability or the conventions in CLAUDE.md. It runs after a completed implementation step with a non-trivial diff, not for typos, comments, formatting or docs-only changes: a fast model is cheap per run, but a run on every edit is not. Bash only for `git diff`, `git status`, `git log` (with `-C <repo>` in a workspace).
 
-A fast model reviews narrowly well and broadly poorly, so keep its prompt to a short, concrete checklist drawn from this project's conventions. If the user finds its reviews too shallow, the fix is `model: sonnet` (record it as an override), not a longer prompt.
+A fast model reviews narrowly well and broadly poorly, so keep its prompt to a short, concrete checklist drawn from this project's conventions. In a project with tests, two items of that checklist are fixed: a test that was removed, skipped or weakened without a reason in the plan is Blocking, and a new browser test for something a lower level could have caught is Should fix. If the user finds its reviews too shallow, the fix is `model: sonnet` (record it as an override), not a longer prompt.
 
 Escalation: if the change touches security-sensitive code (auth, crypto, permissions, input parsing) the reviewer says so in its report, and the orchestrator then also runs the security-dependency-checker.
 
@@ -76,7 +76,26 @@ Escalation: if the change touches security-sensitive code (auth, crypto, permiss
 
 Include when: the scan found a test framework (JUnit, TestNG, Jest, Vitest, pytest, PHPUnit, Go test, Playwright, Cypress, …). Skip it in repos with no tests at all unless the user wants to start adding them; then say in the proposal that it will set up the first tests.
 
-Include in its prompt: the framework and assertion/mocking libraries in use, where tests live, naming conventions, the exact command to run tests (per repo in a workspace), and an instruction to run the tests it writes and report the result.
+Include in its prompt: the framework and assertion/mocking libraries in use, where tests live, naming conventions, the exact command to run tests (per repo in a workspace), and an instruction to run the tests it writes and report the result. The proof step in "How to work" and the `Covered:` list are fixed (`agent-contracts.md`).
+
+**Test levels.** When the project has tests on more than one level, its Context gets a `### Test levels` subsection. When the project has a test guide that says which level to use (the scan's `testing.guides` are leads; read the file), the subsection is one line that sends the agent there: read `<path>` before choosing a level. Without one, it is this table, with only the levels this project really has and their real commands, in the project's language:
+
+```markdown
+### Test levels
+
+Use the lowest level that can catch the fault. When the plan names another level, follow this table and say why.
+
+| What must the test prove? | Level | Command |
+|---|---|---|
+| A calculation, rule or edge case | unit | `<command>` |
+| Code together with the database or another module | integration | `<command>` |
+| A route, status code or access rule | HTTP, without screens | `<command>` |
+| Scrolling, focus, keyboard, layout, safe rendering | browser | `<command>` |
+
+Don't copy the level, the login or the waits of the test next to it without checking them against this table.
+```
+
+A project with one level gets no such subsection. Don't write a test guide for the project: `docs/` is the user's.
 
 ### security-dependency-checker
 

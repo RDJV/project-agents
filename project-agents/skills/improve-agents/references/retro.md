@@ -73,6 +73,9 @@ Without the helper, do it yourself. It answers these questions, each from the ev
 4. Where does each correction by the user belong: an agent, a skill, CLAUDE.md or the project's plan?
 5. Which findings were noise, and which instruction caused them?
 6. Which steps, repair rounds or waits can go?
+7. Did this session add browser or end-to-end tests? Could a lower level have caught the same fault, and how long does
+   the suite take now compared with before, when the session shows it? `testing` in the scan has leads (one worker,
+   fixed waits, a test guide). Skip this question when no such test was added.
 
 ## Step 3: The retro report
 

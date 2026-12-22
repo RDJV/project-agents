@@ -357,7 +357,8 @@ hand-built one.
 1. **Collect.** Claude notes what you had to correct or repeat and where the work got stuck, and gathers the
    reports the agents wrote in this session and earlier retro reports.
 2. **Analyse.** Which findings could an earlier agent have prevented? Which come back? Where does a correction
-   belong: one agent, a skill, `CLAUDE.md` or the project's plan? Which findings were noise?
+   belong: one agent, a skill, `CLAUDE.md` or the project's plan? Which findings were noise? Did a new browser test
+   need a browser?
 3. **Report.** A dated retro report in your project: what went well, what went wrong, each with evidence, and at
    most five proposals `RP1` … `RP5`. A proposal sharpens or replaces a rule before it adds one, and may remove one.
 4. **Apply.** Only what you approve. Each changed file gets one version step and a record of the proposal behind it.

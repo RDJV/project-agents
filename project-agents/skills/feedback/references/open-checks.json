@@ -165,6 +165,17 @@
       "when": "The helper did the `improve` task on its own model.",
       "pass": "The helper finished the task, and no finding proposes a cheaper model for an agent only because its job is wider than the role behind the advice.",
       "evidence": "The model the helper ran on in `usage_report.py`; the number of findings about models."
+    },
+    {
+      "id": "test-level-and-proof",
+      "issue": 30,
+      "title": "The test-writer picks the level and shows that a test can fail",
+      "run": "retro",
+      "team": "generated",
+      "since": "1.15.0",
+      "when": "The generated test-writer added or changed tests in this session, in a project with tests on more than one level.",
+      "pass": "Every line under `Covered:` names a level, no new browser test covers what a lower level could have caught, every test of a bug fix and every moved, rewritten or faster test was seen failing, and the broken code was restored each time.",
+      "evidence": "The number of test files per level; how many were seen failing, and how many of those were required."
     }
   ]
 }

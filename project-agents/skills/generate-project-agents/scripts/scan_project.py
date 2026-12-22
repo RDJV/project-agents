@@ -159,6 +159,20 @@ MIGRATION_NOT = {"__init__.py", "env.py", "migration_lock.toml"}
 TEST_FILE_RE = re.compile(
     r"(^|/)(tests?|__tests__|specs?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]+\.py$|_test\.(py|go)$"
     r"|Tests?\.(java|kt|cs)$|_spec\.rb$", re.I)
+# Support code of browser tests (cypress/support, playwright/pages) that TEST_FILE_RE does not cover.
+BROWSER_TEST_DIR_RE = re.compile(r"(^|/)(cypress|playwright)/", re.I)
+PLAYWRIGHT_CONFIG_RE = re.compile(r"^playwright[\w.-]*\.config\.[cm]?[jt]s$", re.I)
+# `workers: 1` for every run. `process.env.CI ? 1 : undefined` does not match on purpose: one worker in CI is
+# what Playwright's documentation advises.
+ONE_WORKER_RE = re.compile(r"""\bworkers\s*:\s*(['"]?)1\1\s*(?=[,}\r\n]|$)""")
+ONE_WORKER_FLAG_RE = re.compile(r"\bplaywright\s+test\b[^&|;]*?\s(?:--workers[=\s]|-j[=\s]?)1(?!\S)")
+# A wait for a fixed time; both tools advise against it. `cy.wait('@alias')` waits for a request and is fine.
+FIXED_WAIT_RE = re.compile(r"\.(?:waitForTimeout|wait_for_timeout|WaitForTimeoutAsync)\s*\(|\bcy\.wait\(\s*\d")
+TEST_GUIDE_RE = re.compile(
+    r"(?:^|[-_ .])(?:testing|testen|testgids|teststrategie|testaanpak|testniveaus)(?:$|[-_ .])"
+    r"|(?:^|[-_ .])tests?[-_ ](?:guide|guidelines?|strategy|levels?|conventions?|gids|strategie|aanpak|niveaus?)(?:$|[-_ .])",
+    re.I)
+TEST_README_RE = re.compile(r"(^|/)(tests?|e2e|cypress|playwright)/readme\.md$", re.I)
 GUARD_RE = re.compile(r"\.claude(?:['\"`]\s*,\s*['\"`]|[/\\]{1,2})(agents|skills)|(CLAUDE\.md)")
 # A guard is code: a test, or a check script. Prose that names the team files (a design document in a
 # test folder) is not a lead.
@@ -710,6 +724,29 @@ def ci_commands(proj: Path) -> list[str]:
     return out[:30]
 
 
+def without_comments(code: str) -> str:
+    """Config code without // and /* */ comments; a // inside a URL stays."""
+    return re.sub(r"(?<!:)//[^\n]*", "", re.sub(r"/\*.*?\*/", "", code, flags=re.S))
+
+
+def fixed_waits(text: str) -> int:
+    return sum(len(FIXED_WAIT_RE.findall(line)) for line in text.splitlines() if not COMMENT_LINE_RE.match(line))
+
+
+def is_test_guide(rel_path: str) -> bool:
+    """A Markdown file that may say how this project tests. An agent's report about tests is none."""
+    folder, _, name = rel_path.lower().rpartition("/")
+    if not name.endswith((".md", ".mdx")) or {".claude", "agents"} & set(folder.split("/")):
+        return False
+    return bool(TEST_GUIDE_RE.search(name.rsplit(".", 1)[0]) or TEST_README_RE.search(rel_path))
+
+
+def one_worker_scripts(scripts: dict) -> list[str]:
+    """package.json scripts that run Playwright with one worker; a script for CI may do so."""
+    return [k for k, v in scripts.items()
+            if ONE_WORKER_FLAG_RE.search(str(v)) and not re.search(r"(^|[^a-z])ci([^a-z]|$)", k, re.I)]
+
+
 def guess_commands(proj: Path, info: dict) -> dict:
     cmds: dict[str, str] = {}
     win = os.name == "nt"
@@ -1028,6 +1065,10 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
     migration_configs: list[Path] = []
     guard_tests: list[dict] = []
     tests_read = 0
+    # leads on the tests, not findings: one worker or a fixed wait can be on purpose
+    one_worker: list[dict] = []
+    waits: Counter = Counter()
+    guides: list[str] = []
 
     langs: Counter = Counter()
     eco_texts: dict[str, list[str]] = {}
@@ -1078,13 +1119,22 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
                 migration_configs.append(p)
             rel_path = rel_file(rel, fn)
             is_test = bool(TEST_FILE_RE.search(rel_path))
+            may_guard = is_test or bool(GUARD_SCRIPT_RE.search(rel_path))
+            may_wait = is_test or bool(BROWSER_TEST_DIR_RE.search(rel_path))
             if (tests_read < 2000 and ext in GUARD_EXTS and not rel_path.startswith(".claude/")
-                    and (is_test or GUARD_SCRIPT_RE.search(rel_path))):
+                    and (may_guard or may_wait)):
                 tests_read += 1
-                lead = guard_lead(rel_path, read_text(p, 200_000))
+                text = read_text(p, 200_000)
+                if may_wait and (count := fixed_waits(text)):
+                    waits[rel_path] = count
+                lead = guard_lead(rel_path, text) if may_guard else None
                 if lead:
                     lead["in"] = "test" if is_test else "script"
                     guard_tests.append(lead)
+            if PLAYWRIGHT_CONFIG_RE.match(fn) and ONE_WORKER_RE.search(without_comments(read_text(p))):
+                one_worker.append({"tool": "Playwright", "source": rel_path})
+            if is_test_guide(rel_path):
+                guides.append(rel_path)
             if fn in ("Dockerfile", "Containerfile") or fn.startswith(("docker-compose", "compose.")):
                 info["containers"].append(rel_file(rel, fn))
             if fn == "Chart.yaml":
@@ -1192,6 +1242,7 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
     if pkg.exists():
         try:
             scripts = json.loads(read_text(pkg)).get("scripts") or {}
+            one_worker += [{"tool": "Playwright", "source": f"package.json: {k}"} for k in one_worker_scripts(scripts)]
             info["package_scripts"] = {k: str(v)[:120] for k, v in list(scripts.items())[:30]}
             if claude_md.exists():
                 info["package_scripts_not_in_claude_md"] = undocumented_scripts(
@@ -1202,6 +1253,13 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
                 if ".claude" in str(v) or "CLAUDE.md" in str(v) or any(f in str(v) for f in guard_files)][:10]
         except (ValueError, AttributeError):
             pass
+    info["testing"] = {
+        "one_worker": one_worker[:5],
+        "fixed_waits": {"count": sum(waits.values()), "files_with_waits": len(waits),
+                        "most": [{"file": f, "count": n} for f, n in waits.most_common(5)],
+                        "complete": tests_read < 2000 and not info["truncated"]},
+        "guides": sorted(guides, key=lambda g: (g.count("/"), g))[:5],
+    }
     readmes = [p.name for p in safe_iterdir(proj) if p.is_file() and p.name.lower().startswith("readme")]
     info["readme"] = sorted(readmes)
     hints: list[str] = []

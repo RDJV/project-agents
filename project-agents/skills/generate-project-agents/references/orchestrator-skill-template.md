@@ -61,6 +61,8 @@ the ones listed (the number after `Blocking:`, `Should fix:` or `Findings:` says
 - `Scope: larger than planned`: pause and go back to the user with what the agent found before continuing.
 - `Verdict: changes required` (code-reviewer): fix the Blocking items and review again.
 - `Security-sensitive: yes` (code-reviewer): run `security-dependency-checker`.
+- `Covered:` (test-writer): `not seen failing` on the test of a bug fix, or on a test that was moved, rewritten or made
+  faster, means the proof is missing. Ask for it once; when it can't be given, name that test in the summary.
 - `Size:` (planner): use it to correct your own size estimate.
 - `Proposed writes:` (agents that read connected systems): show the user each write with its exact text and the
   system it goes to, and perform it only after the user approved that write. One approval covers one write.
@@ -138,7 +140,10 @@ Work through the approved steps in order.
 - If a step turns out larger than planned or needs a decision, pause and ask the user instead of improvising.
 - At most one agent at a time, you included, runs tests in the same repo or checkout: test runs there share test
   databases, fixtures, snapshots and build output, and a second run makes the first fail as if the code were wrong.
-  Read-only agents may run alongside.
+  Read-only agents may run alongside, but no reviewer while `test-writer` works: it may break the code for a moment
+  to see a test fail.
+- A test that serves as evidence elsewhere (a compliance register, a release gate) is not moved, renamed or removed
+  without updating that reference in the same change.
 [workspace] - Steps in different repos may run in parallel only when neither depends on the other's result.
 [workspace] - When a step changes a package or API that other repos consume, run the tests in each consuming repo
   too, each in its own repo.
@@ -165,7 +170,8 @@ comment, formatting or docs.
 Reviewers run one after another, not all at once: `code-reviewer` first, the others only when their trigger matches.
 A reviewer whose trigger does not match is not run "to be sure".
 
-1. `test-writer`: when behavior changed, add or update tests, run them, report results.
+1. `test-writer`: when behavior changed, add or update tests, run them, report results. Pass the plan's `Tests:` line,
+   and say when the change is a bug fix.
 2. `code-reviewer`: review the diff against the plan and the CLAUDE.md conventions.
 3. `security-dependency-checker`: only when a dependency manifest or lockfile changed, the diff touches
    security-sensitive code (auth, crypto, permissions, input parsing, secrets), or the reviewer reports

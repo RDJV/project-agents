@@ -10,8 +10,8 @@ The parts of every generated agent that are fixed. The workflow skill reads the 
 
 - Version marker and versioning rules
 - Required sections
-- Fixed blocks: first step, self-check, deliver step, report step (one variant per report level), boundaries,
-  connected systems
+- Fixed blocks: first step, self-check, proof step (test-writer), deliver step, report step
+  (one variant per report level), boundaries, connected systems
 - Report file: location, name, template and length
 - Return format per role, and how long a return may be
 
@@ -107,6 +107,25 @@ A code-changing agent is one that can edit project files (it has `Edit`, or inhe
 N. Before you report, run <the checks for what you changed: test / lint / build command> and fix what you broke.
    Report the commands and their result under "Checks run". If a check can't run here, say so; don't claim it passed.
 ```
+
+### Proof step (test-writer, directly before the self-check)
+
+A test that was never seen failing may catch nothing. This step asks for that proof where the risk is highest, and
+keeps the break safe: the test-writer runs before anything is committed, so undoing it through git would delete the
+change under test.
+
+```
+N. See a test fail before you trust it. Required for the test of a bug fix, and for a test you moved, rewrote or
+   made faster; for another new test it is optional. Break the guarded code with one small edit, run only that test
+   file, and undo the edit with the reverse edit. If the test still passes, it catches nothing: fix the test.
+   Compare `git hash-object --no-filters <file>` from before the break with the one after undoing it, and run the
+   test again. Never undo with `git checkout`, `git restore` or `git stash`: the change under test is not committed
+   yet, and you would delete it. Never do this in a migration or against a shared or external system. Report per
+   test file how it was seen failing, or `not seen failing` with the reason.
+```
+
+The self-check runs after it, so it also shows that the code is whole again. Adding this step to an older
+test-writer goes with the `Covered:` list below and is a `major` bump, because the return format changes.
 
 ### Deliver step (report-only agents, second-to-last item of "How to work")
 
@@ -366,9 +385,13 @@ Scope: as planned | larger than planned
 Files changed: <list>
 Tests run: <command> → <passed/failed/skipped counts, or "could not run: <why>">
 Checks run: <other commands and results, or "none">
-Covered: <behaviors now under test>
+Covered: <count>
+- <test file> · <level> · <behavior> · seen failing: <how> | not seen failing: <why>
 Not covered: <gaps left, with the reason, or "none">
 ```
+
+`Covered:` counts the new and changed test files, one line each; `<level>` is the project's own word for it (unit,
+integration, browser). A missing proof the proof step requires always gets its line, before the others.
 
 ### security-dependency-checker
 

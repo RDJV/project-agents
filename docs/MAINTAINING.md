@@ -200,3 +200,8 @@ three out of three. Not run again on a larger model.
 
 Version 1.14.2 keeps other working files out of `feedback.py list`. Found on a real temp folder, where a report of
 `improve-agents` was listed as a draft; covered by a test.
+
+Version 1.15.0 answers #30: the test level is chosen in the plan and checked by the test-writer and the reviewer, and a
+test of a bug fix or a moved, rewritten or faster test is seen failing first. The scanner's `testing` leads are covered
+by tests, and other tests hold the texts to each other. Not yet run on a real project: a generated team with these
+parts; `test-level-and-proof` in `open-checks.json` waits for it.

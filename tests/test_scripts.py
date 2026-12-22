@@ -2414,6 +2414,117 @@ class UsageReport(TempProject):
         self.assertIn("No session logs found", missing.stdout)
 
 
+class TestingLeads(TempProject):
+    """`testing` in the scan: leads on slow browser tests and on a test guide (#30)."""
+
+    def leads(self) -> dict:
+        return scan(self.root)["projects"][0]["testing"]
+
+    def config(self, workers: str, name: str = "playwright.config.ts") -> list:
+        path = fixtures.write(self.root, name, "import { defineConfig } from '@playwright/test';\n"
+                              "export default defineConfig({\n  use: { baseURL: 'http://localhost:3000' },\n"
+                              f"  {workers}\n}});\n")
+        found = self.leads()["one_worker"]
+        path.unlink()
+        return found
+
+    def test_a_project_without_tests_has_empty_leads(self):
+        fixtures.write(self.root, "package.json", "{}")
+        self.assertEqual(self.leads(), {"one_worker": [], "guides": [], "fixed_waits": {
+            "count": 0, "files_with_waits": 0, "most": [], "complete": True}})
+
+    def test_one_worker_everywhere_is_a_lead_and_one_in_ci_is_not(self):
+        expected = [{"tool": "Playwright", "source": "playwright.config.ts"}]
+        for workers in ("workers: 1,", "workers: 1", "workers: '1',", "fullyParallel: false, workers: 1, retries: 2,",
+                        "workers: 1, // shared database"):
+            self.assertEqual(self.config(workers), expected, workers)
+        for workers in ("workers: process.env.CI ? 1 : undefined,", "workers: 10,", "workers: 1.5,", "workers: '50%',",
+                        "// workers: 1,", "/* workers: 1, */", "retries: 1,", "maxworkers: 1,"):
+            self.assertEqual(self.config(workers), [], workers)
+
+    def test_one_worker_in_a_script_is_a_lead_unless_the_script_is_for_ci(self):
+        fixtures.write(self.root, "package.json", json.dumps({"scripts": {
+            "e2e": "playwright test --workers=1", "e2e:slow": "npx playwright test e2e/slow --workers 1 --retries=1",
+            "e2e:j": "playwright test -j 1", "e2e:ci": "playwright test --workers=1",
+            "e2e:fast": "playwright test --workers=12", "unit": "vitest run --workers=1",
+            "both": "playwright test && other --workers=1"}}))
+        self.assertEqual([lead["source"] for lead in self.leads()["one_worker"]],
+                         ["package.json: e2e", "package.json: e2e:slow", "package.json: e2e:j"])
+
+    def test_fixed_waits_are_counted_per_file(self):
+        fixtures.write(self.root, "e2e/scroll.spec.ts", "await page.waitForTimeout(500);\nawait page.waitForTimeout(ms);\n"
+                       "// await page.waitForTimeout(1);\nawait expect(row).toBeVisible();\n")
+        fixtures.write(self.root, "cypress/support/commands.js", "cy.wait(3000);\ncy.wait('@orders');\n")
+        fixtures.write(self.root, "tests/test_page.py", "page.wait_for_timeout(100)\n")
+        fixtures.write(self.root, "src/poll.ts", "await page.waitForTimeout(500);\n")     # product code
+        waits = self.leads()["fixed_waits"]
+        self.assertEqual((waits["count"], waits["files_with_waits"], waits["complete"]), (4, 3, True))
+        self.assertEqual(waits["most"][0], {"file": "e2e/scroll.spec.ts", "count": 2})
+
+    def test_a_test_guide_is_found_and_a_report_about_tests_is_not(self):
+        guides = ["TESTING.md", "docs/test-guide.md", "docs/teststrategie.md", "e2e/README.md"]
+        for name in guides + ["docs/latest-changes.md", "docs/agents/test-writer/v1.0.0-testing-orders-2026-12-01.md",
+                              ".claude/skills/testing/SKILL.md", "docs/contest-guide.md", "README.md"]:
+            fixtures.write(self.root, name, "# Text\n")
+        self.assertEqual(sorted(self.leads()["guides"]), sorted(guides))
+
+
+class TestLevelsAndProof(TempProject):
+    """The proof step and the test levels, added in 1.15.0 (#30): the texts have to agree."""
+
+    REFERENCES = SCRIPTS.parent / "references"
+
+    def read(self, name: str) -> str:
+        return (self.REFERENCES / name).read_text(encoding="utf-8")
+
+    def block(self, start: str) -> str:
+        import re
+        found = re.findall(r"```\n(" + re.escape(start) + r".*?)\n```", self.read("agent-contracts.md"), flags=re.S)
+        self.assertEqual(len(found), 1, start)
+        return found[0]
+
+    def test_the_proof_step_never_undoes_a_break_through_git(self):
+        step = " ".join(self.block("N. See a test fail").split())
+        self.assertIn("Never undo with `git checkout`, `git restore` or `git stash`", step)
+        self.assertIn("git hash-object --no-filters <file>", step)
+        self.assertIn("Required for the test of a bug fix, and for a test you moved, rewrote or made faster", step)
+
+    def test_a_test_writer_built_from_the_contract_is_valid(self):
+        lines = self.block("Agent: test-writer v<version>").split("\n")
+        output = "\n".join(lines[3:])
+        text = fixtures.current_agent(name="test-writer", skill=plugin_version(), max_turns=None, output=output,
+                                      tools="Read, Grep, Glob, Edit, Write, Bash")
+        text = text.replace("- The only file you create is your report. You change nothing else. Bash is for these "
+                            "read-only commands only:\n  `git diff`, `git log`, `git status`.\n", "")
+        steps = self.block("N. See a test fail").replace("N.", "2.", 1) + "\n3. Before you report, run `npm test`.\n"
+        text = text.replace("2. Read the diff with `git diff` and compare it with the plan.\n", steps)
+        self.assertIn("See a test fail", text)
+        agent = fixtures.write(self.root, ".claude/agents/test-writer.md", text)
+        result = run("validate_agents.py", agent)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("warning", result.stdout)
+
+    def test_the_same_labels_are_used_everywhere(self):
+        template, catalog = self.read("orchestrator-skill-template.md"), self.read("agent-catalog.md")
+        self.assertIn("not seen failing", self.block("Agent: test-writer v<version>"))
+        self.assertIn("- `Covered:` (test-writer): `not seen failing`", template)
+        self.assertIn("compliance register", template)
+        for text in (catalog, self.read("agent-file-format.md")):
+            self.assertIn("### Test levels", text)
+        self.assertIn("`testing.guides`", catalog)
+        helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
+        self.assertIn("`testing.guides`", helper)
+        generate = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
+        for key in ("one_worker", "fixed_waits", "guides"):
+            self.assertIn(f"`{key}`", generate)
+
+    def test_the_retro_asks_about_the_level_and_the_helper_follows_its_list(self):
+        retro = (PLUGIN / "skills" / "improve-agents" / "references" / "retro.md").read_text(encoding="utf-8")
+        helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
+        self.assertIn("7. Did this session add browser or end-to-end tests?", retro)
+        self.assertNotIn("six questions", helper)
+
+
 class AgentModels(TempProject):
     """The model and effort per agent: what is shown, and that a choice lands in every file that has to agree."""
 

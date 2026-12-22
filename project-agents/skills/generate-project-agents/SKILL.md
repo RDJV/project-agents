@@ -105,6 +105,7 @@ The scan reports the mode (`single`, `monorepo` or `workspace`) and, per project
 - `ci_commands`: the commands the CI files run. `package_scripts`: the scripts in package.json. `commands_guess`: a guess from the tooling.
 - `ci`, `containers`, `api_specs`, `docs`, `readme`, `issue_tracker_hints` (lines from README/CLAUDE.md that mention a tracker).
 - `migrations` (tool, directory, number of files, the config that points at it) and `migration_dirs`. Directories are found by name and through the tool's config (Drizzle, Prisma, Knex, Alembic, Flyway, Liquibase), so `drizzle/` is found even though nothing in its name says "migrations".
+- `testing`: leads on the tests. `one_worker`: Playwright set to one worker everywhere (one worker in CI only is its documented advice and is not listed); `fixed_waits`: the number of waits for a fixed time in the test files, and the files with the most; `guides`: files that may be the project's test guide.
 - `package_scripts_not_in_claude_md`: scripts CLAUDE.md never names as a command; documentation gaps worth mentioning.
 - `claude`: existing `CLAUDE.md`, `AGENTS.md`, agents, skills, managed block, manifest, and:
   - `team_state`: `none`, `unmanaged`, `adopted`, `generated` or `mixed` (the manifest check reports the same value);
@@ -181,7 +182,7 @@ For each agent decide:
 - `tools`: the smallest set that lets it do its job, always listed; omitted only for an agent that needs connected (MCP) tools. Report-only roles get no `Edit`; they get `Write` for their report file only (see the catalog).
 - `model` and `effort`: from the catalog unless the user or the manifest says otherwise. Always written in the file: never `inherit`, never left out.
 - `maxTurns` (read-only roles) and the report level (`always`, `on-findings`, `never`): from the catalog. No `skills:` preload unless every run of the agent needs that skill; then give the reason in the proposal.
-- The project-specific parts of the prompt: the role statement, the Context section and the working steps. The rest (sections, first step, self-check, deliver step, boundaries, the connected-systems rule, report format, version marker) is fixed by `references/agent-contracts.md`.
+- The project-specific parts of the prompt: the role statement, the Context section and the working steps. The rest (sections, first step, self-check, proof step, deliver step, boundaries, the connected-systems rule, report format, version marker) is fixed by `references/agent-contracts.md`.
 
 ### 5. Show the proposal, get approval, record decisions
 
@@ -249,6 +250,8 @@ Record the agent files and the workflow skill you wrote in this run. `record` st
 Give a short summary: the agents with their versions and models, which files changed (for a refresh: old → new version per agent), where the team lives and what that means for how sessions must be started (workspace mode), and how the flow now works ("ask Claude to plan ABC-123 and the workflow skill starts the planner"). Suggest committing `.claude/` and the CLAUDE.md changes. Mention that `/agents` in Claude Code shows the team, that typing `/project-agents:status` shows where it stands and what to do next, that running this skill again refreshes it after the codebase changed, and that the `improve-agents` skill brings it up to date after the plugin was updated (a session start says so when a plugin update changed what a team gets).
 
 **Recommend the next step when the numbers call for it (one line).** Every agent you just wrote starts with the whole CLAUDE.md and the unscoped rule files. Scan once more after the build; when `claude.always_loaded.times_median_agent_prompt` is above 2 (it is `null` when every agent sets `omitClaudeMd`: then don't), or CLAUDE.md has more than 200 lines, say what an agent start loads in characters and recommend the `streamline-agents` skill (`/project-agents:streamline-agents`): it guides the user through giving each agent only the rules of its role, without the main session losing any. Don't start it yourself and don't recommend it below those numbers: there it adds skills to maintain and saves little.
+
+When `testing.one_worker` or `testing.fixed_waits` has something, name it in one line as a lead on a slow or flaky suite, with its numbers. One worker can be on purpose (a shared database), so call it a question, not a fault, and change nothing.
 
 Mention in one line that the user can pick the model and effort of each agent later on, with advice, by asking for other models (the `choose-models` skill).
 
