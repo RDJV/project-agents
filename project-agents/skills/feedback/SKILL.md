@@ -1,20 +1,21 @@
 ---
 name: feedback
 description: >-
-  Drafts anonymous feedback or an idea for the project-agents maintainer; posts it as a GitHub issue only after you
-  approved the text.
+  Drafts anonymous feedback, an idea or a test result for the project-agents maintainer; posts it on GitHub only
+  after you approved the text.
 disable-model-invocation: true
 ---
 
 # Feedback for the plugin's maintainer
 
 A run on a real project shows what the plugin gets wrong, and real projects contain ideas the plugin doesn't have
-yet. This skill turns either into an issue the maintainer can act on. The issue is public, so the work here is
-mostly about what must *not* go into it.
+yet. It also shows what works, which the maintainer can't see from their own tests. This skill turns each into
+something the maintainer can act on. The text is public, so the work here is mostly about what must *not* go into it.
 
-There are two kinds. An **improvement**: a run of the plugin fell short and the session had to improvise. An
-**idea**: this project has a structure, agent, convention or workflow the plugin could learn from. The skill starts
-only when the user types `/project-agents:feedback`: on their own, or after a run of the plugin offered it and they
+There are three kinds. An **improvement**: a run of the plugin fell short and the session had to improvise. An
+**idea**: this project has a structure, agent, convention or workflow the plugin could learn from. A **result**: a
+run answered one of the plugin's open checks, a change that still waits for proof on a real project; pass or fail,
+it goes as a comment on the issue of that check. The skill starts only when the user types `/project-agents:feedback`: on their own, or after a run of the plugin offered it and they
 said yes. The commands below use `python`; on macOS and Linux that is often `python3`.
 
 ## The rules that don't bend
@@ -39,7 +40,8 @@ said yes. The commands below use `python`; on macOS and Linux that is often `pyt
 1. **Find the subject and pick the kind.** The subject comes from a run of the plugin in this session. When there
    is none, ask the user in one question what went wrong or what the idea is; don't search the project for it.
    `improvement`: the skill, the helper or a script fell short. `idea`: something in this project is worth
-   proposing. When a run produced both, write two drafts; one subject per issue keeps them workable.
+   proposing. `result`: the run settled an open check; "A result" below has its steps. When a run produced more than
+   one, write a draft for each; one subject per issue keeps them workable.
 2. **Look for an earlier draft, then create one.** Other sessions may have drafted the same subject:
 
    ```bash
@@ -98,7 +100,33 @@ said yes. The commands below use `python`; on macOS and Linux that is often `pyt
    python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" posted <draft> <issue url>
    ```
 
+## A result
+
+```bash
+python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" checks --root .                     # what is open, and what fits this project
+python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" new result <check id> --root .      # after `list`, as in step 2
+```
+
+Each check says which run can answer it (`when`), when it passes, and which evidence counts. The draft comes with the
+check, the issue and the versions filled in. Steps 2 to 6 hold, with these differences:
+
+- **No result without the situation.** When the run did not meet `when`, there is nothing to report: that is neither
+  a pass nor a fail. Don't start a run only to answer a check, unless the user asks for it.
+- **The outcome follows from the evidence, not from how the run felt.** `pass`: everything under "Passes when" held.
+  `partly`: some of it did. `fail`: it did not. When you can't tell, say so to the user and draft nothing.
+- **Keep apart what was counted and what was seen.** "Measured" holds what a script or a file showed, with the name of
+  the script. "Seen in the session" holds what you saw happen. Leave out what you only assume; if the conversation
+  was compacted, say which part you know from a summary. Give roles and numbers, not the project's own agent names.
+- **On `partly` or `fail`**, "What fell short" says what did not hold and what would fix it. That is enough: don't
+  write an improvement on the same point as well.
+- **Posting.** `link` gives the issue and a file with the text, because GitHub can't prefill a comment, and a
+  `gh issue comment` command when the GitHub CLI is signed in. It says when the issue was closed in the meantime.
+  Record it with `posted <draft> <address of the comment>`, so later runs don't offer the same check again.
+
+A run of this skill can answer one check itself, `earlier-draft-found`: when `list` showed a draft of another session,
+mention that once, after the user's own subject is done.
+
 ## When there is nothing to send
 
-Say so and stop. Feedback that only restates what the plugin already does, or a complaint without a concrete
+A run that went well can still be worth a result: look at `checks --root .` first. When none fits, say so and stop. Feedback that only restates what the plugin already does, or a complaint without a concrete
 request, costs the maintainer time and helps nobody.

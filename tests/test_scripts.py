@@ -715,6 +715,183 @@ The user read this text and approved posting it. Quotes from project files: none
         result = self.feedback("link", self.draft(self.CLEAN), gh=None)
         self.assertIn("issues?q=is%3Aissue+Scanner", result.stdout)
 
+    # --- results: a run that settles an open check ---
+
+    CHECKS = PLUGIN / "skills" / "feedback" / "references" / "open-checks.json"
+
+    def open_checks(self) -> list:
+        return json.loads(self.CHECKS.read_text(encoding="utf-8"))["checks"]
+
+    def new_result(self, check: str = "streamline-conversion", *args) -> Path:
+        result = self.feedback("new", "result", check, *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return Path(result.stdout.split("Draft: ")[1].splitlines()[0])
+
+    def filled(self, draft: Path, outcome: str = "pass", measured: str = "scan_project.py: start_chars 41000 to 9000.",
+               seen: str = "nothing", short: str = "nothing") -> Path:
+        import re
+        text = re.sub(r"^Outcome: .*$", f"Outcome: {outcome}", draft.read_text(encoding="utf-8"), flags=re.M)
+        for heading, body in (("Context", "A PHP app with a hand-built team of ten agents."), ("Measured", measured),
+                              ("Seen in the session", seen), ("What fell short", short)):
+            text = re.sub(rf"(^## {heading}\n\n)<.*?>$", lambda m: m.group(1) + body, text, flags=re.M | re.S)
+        draft.write_text(text, encoding="utf-8")
+        return draft
+
+    def approve(self, draft: Path) -> Path:
+        text = draft.read_text(encoding="utf-8")
+        self.assertIn("Pending: the user has not approved this text yet.", text)
+        draft.write_text(text.replace("Pending: the user has not approved this text yet.",
+                                      "The user read this text and approved posting it. Quotes from project files: none."),
+                         encoding="utf-8")
+        return draft
+
+    def generated_team(self, version: str) -> None:
+        fixtures.write(self.root, ".claude/agents/planner.md", fixtures.current_agent(skill=version))
+        self.assertEqual(run("manifest.py", "record", self.root, ".claude/agents/planner.md").returncode, 0)
+        self.assertEqual(run("manifest.py", "upgraded", self.root, version).returncode, 0)
+
+    def test_the_open_checks_are_complete_and_each_run_is_asked_for_by_a_skill(self):
+        import re
+        checks, ids = self.open_checks(), [c["id"] for c in self.open_checks()]
+        self.assertEqual(len(ids), len(set(ids)))
+        current = tuple(map(int, plugin_version().split(".")))
+        for check in checks:
+            self.assertEqual(set(check), {"id", "issue", "title", "run", "team", "since", "when", "pass", "evidence"},
+                             check["id"])
+            self.assertRegex(check["id"], r"\A[a-z][a-z-]+\Z")
+            self.assertIsInstance(check["issue"], int)
+            self.assertIn(check["team"], ("any", "generated", "hand-built"))
+            self.assertLessEqual(tuple(map(int, check["since"].split("."))), current, check["id"])
+        skills = "".join(f.read_text(encoding="utf-8") for f in (PLUGIN / "skills").rglob("*.md"))
+        asked = set(re.findall(r"--run ([a-z]+)", skills)) | {"feedback"}   # the feedback skill names its own check
+        self.assertIn("`earlier-draft-found`", skills)
+        self.assertIn("earlier-draft-found", ids)
+        self.assertLessEqual({c["run"] for c in checks}, asked)
+        for run_kind in asked:
+            self.assertEqual(self.feedback("checks", "--run", run_kind).returncode, 0, run_kind)
+        self.assertEqual(self.feedback("checks", "--run", "nonsense").returncode, 2)
+
+    def test_checks_for_a_run_fit_the_team_and_its_version(self):
+        listed = self.feedback("checks").stdout
+        for check in self.open_checks():
+            self.assertIn(f"{check['id']} (#{check['issue']})", listed)
+        self.assertIn("No open check for this run", self.feedback("checks", "--run", "retro", "--root", self.root).stdout)
+        self.generated_team("1.8.0")
+        old = self.feedback("checks", "--run", "retro", "--root", self.root).stdout
+        self.assertIn("agent-report-file (#11)", old)
+        self.assertNotIn("planner-delivers", old)       # the deliver step came with 1.9.0
+        self.assertIn("planner-delivers (#13): needs a team at 1.9.0 or newer, this is 1.8.0",
+                      self.feedback("checks", "--root", self.root).stdout)
+        self.assertEqual(self.feedback("new", "result", "planner-delivers", "--root", self.root).returncode, 1)
+        self.assertEqual(run("manifest.py", "upgraded", self.root, "1.12.0").returncode, 0)
+        self.assertIn("planner-delivers (#13)", self.feedback("checks", "--run", "retro", "--root", self.root).stdout)
+        self.assertNotIn("version-route", self.feedback("checks", "--run", "improve", "--root", self.root).stdout)
+        draft = self.new_result("planner-delivers", "--root", self.root).read_text(encoding="utf-8")
+        self.assertIn("Team: generated, at 1.12.0\n", draft)
+        self.assertIn("Check: planner-delivers (#13)\n", draft)
+
+    def test_checks_on_a_hand_built_team_and_after_a_declined_offer(self):
+        fixtures.dutch_team(self.root)
+        before = tree(self.root)
+        listed = self.feedback("checks", "--run", "improve", "--root", self.root).stdout
+        self.assertIn("version-route (#21)", listed)
+        self.assertNotIn("planner-delivers", self.feedback("checks", "--run", "retro", "--root", self.root).stdout)
+        self.assertEqual(tree(self.root), before)
+        self.assertEqual(run("manifest.py", "setting", self.root, "feedback=never").returncode, 0)
+        off = self.feedback("checks", "--run", "improve", "--root", self.root).stdout
+        self.assertIn("feedback=never", off)
+        self.assertNotIn("version-route", off)
+        # typed by the user, without a run: the list is still there
+        self.assertIn("version-route (#21)", self.feedback("checks", "--root", self.root).stdout)
+        # a broken manifest is no reason to fail at the end of a run
+        (self.root / ".claude" / "generate-project-agents.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.feedback("checks", "--run", "improve", "--root", self.root).returncode, 0)
+
+    def test_a_result_needs_an_outcome_evidence_and_a_version_that_has_the_change(self):
+        draft = self.new_result()
+        unfilled = self.feedback("check", draft)
+        self.assertEqual(unfilled.returncode, 1)
+        self.assertIn("unfilled", unfilled.stdout)
+        self.assertIn("'Outcome:' must be", unfilled.stdout)
+        good = self.filled(draft).read_text(encoding="utf-8")
+        checked = self.feedback("check", draft)
+        self.assertEqual(checked.returncode, 0, checked.stdout)
+        self.assertIn("issues/12, as a comment", checked.stdout)
+        self.assertNotIn("same subject?", checked.stdout)
+        for old, new, problem in (
+                ("scan_project.py: start_chars 41000 to 9000.", "Nothing.", "needs evidence"),
+                ("Outcome: pass", "Outcome: fail", "what did not hold"),
+                ("(#12)", "(#13)", "names no open check"),
+                ("Check: streamline-conversion", "Check: made-up", "names no open check"),
+                (f"Plugin version: {plugin_version()}", "Plugin version: 1.7.0", "needs plugin version 1.8.0 or newer")):
+            self.assertIn(old, good)
+            draft.write_text(good.replace(old, new), encoding="utf-8")
+            result = self.feedback("check", draft)
+            self.assertEqual(result.returncode, 1, new)
+            self.assertIn(problem, result.stdout)
+        # without --root the version of a generated team is unknown, and that version is what the check is about
+        self.assertIn("'Team:' must name the version",
+                      self.feedback("check", self.filled(self.new_result("planner-delivers"))).stdout)
+        self.assertEqual(self.feedback("new", "result", "made-up").returncode, 2)
+        self.assertEqual(self.feedback("new", "result").returncode, 2)
+
+    def test_a_result_goes_to_the_issue_of_its_check_as_a_comment(self):
+        draft = self.filled(self.new_result(), "partly", short="The size went down less than planned.")
+        self.assertEqual(self.feedback("link", draft).returncode, 1)      # consent still pending
+        result = self.feedback("link", self.approve(draft))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Title: [result] partly: A full conversion to rule skills", result.stdout)
+        self.assertIn("https://github.com/RDJV/project-agents/issues/12\n", result.stdout)
+        self.assertIn("gh issue comment 12 --repo RDJV/project-agents --body-file", result.stdout)
+        for absent in ("issues/new", "gh issue create", "main words"):
+            self.assertNotIn(absent, result.stdout)
+        body = draft.with_name(draft.stem + ".body.md")
+        self.assertTrue(body.read_text(encoding="utf-8").startswith("**[result] partly: A full conversion"))
+        without = self.feedback("link", draft, gh=None).stdout
+        self.assertNotIn("gh issue comment", without)
+        self.assertIn(body.name, without)
+
+    def test_a_posted_result_is_not_offered_again(self):
+        def offered() -> bool:
+            return "streamline-conversion" in self.feedback("checks", "--run", "streamline").stdout
+        self.assertTrue(offered())
+        draft = self.filled(self.new_result(), "fail", short="The agent still saw CLAUDE.md.")
+        issue = "https://github.com/RDJV/project-agents/issues/"
+        self.assertEqual(self.feedback("posted", draft, issue + "13#issuecomment-1").returncode, 2)
+        self.assertTrue(offered())
+        self.assertEqual(self.feedback("posted", draft, issue + "12#issuecomment-4711").returncode, 0)
+        self.assertFalse(offered())
+        self.assertIn(f"reported from this machine: fail, with {plugin_version()}", self.feedback("checks").stdout)
+        # a fail on an older version is worth another look once there is a newer one; a pass is settled
+        text = draft.read_text(encoding="utf-8").replace(f"Plugin version: {plugin_version()}", "Plugin version: 1.8.0")
+        draft.write_text(text, encoding="utf-8")
+        self.assertTrue(offered())
+        draft.write_text(text.replace("Outcome: fail", "Outcome: pass"), encoding="utf-8")
+        self.assertFalse(offered())
+        # an improvement still takes an issue's own address only
+        self.assertEqual(self.feedback("posted", self.draft(self.CLEAN), issue + "12#issuecomment-1").returncode, 2)
+
+    def test_the_project_name_blocks_a_result_too(self):
+        fixtures.dutch_team(self.root)
+        draft = self.filled(self.new_result(), seen="The agents of kassa-app started lighter.")
+        result = self.feedback("check", draft, "--root", self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("names 'kassa-app'", result.stdout)
+
+    def test_the_skills_offer_a_result_once_and_the_maintainer_skill_reads_it(self):
+        skill = (PLUGIN / "skills" / "feedback" / "SKILL.md").read_text(encoding="utf-8")
+        for needle in ("feedback.py\" checks --root .", "new result <check id> --root .", "neither\n  a pass nor a fail",
+                       "gh issue comment"):
+            self.assertIn(needle, skill)
+        for name in ("generate-project-agents", "improve-agents", "streamline-agents", "choose-models"):
+            text = (PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("feedback/scripts/feedback.py\" checks --run ", text, name)
+            self.assertIn("type `/project-agents:feedback`", text, name)
+        self.assertTrue((SCRIPTS / ".." / ".." / "feedback" / "scripts" / "feedback.py").resolve().is_file())
+        maintainer = (REPO / ".claude" / "skills" / "process-feedback" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("project-agents/skills/feedback/references/open-checks.json", maintainer)
+        self.assertIn("[result]", maintainer)
+
     def test_feedback_can_be_switched_off_per_project(self):
         self.assertEqual(run("manifest.py", "setting", self.root, "feedback=never").returncode, 0)
         self.assertEqual(manifest_check(self.root)["settings"]["feedback"], "never")

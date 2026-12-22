@@ -66,7 +66,7 @@ later runs keep it.
 ## How it fits together
 
 The left part is your project: you set up a team once, use it every day, and tune it after a task. The right part is
-the feedback loop: what a run in your project shows reaches the maintainer as an issue, comes back as a new plugin
+the feedback loop: what a run in your project shows reaches the maintainer on GitHub, comes back as a new plugin
 version, and reaches your team once you update and run `improve-agents`. Dashed arrows are optional.
 
 ```mermaid
@@ -92,14 +92,14 @@ flowchart TD
 
     subgraph feedbackLoop["Feedback loop"]
         feedback["/project-agents:feedback<br/>anonymous draft, posted only after your yes"]
-        issue["GitHub issue<br/>[feedback] or [idea]"]
+        issue["GitHub issue: [feedback] or [idea]<br/>or a [result] as a comment"]
         maintainer["Maintainer weighs it<br/>plan, change, tests"]
         release["New plugin version<br/>CHANGELOG.md says what changed"]
         feedback --> issue --> maintainer --> release
     end
 
-    generate -.->|"a run fell short"| feedback
-    improve -.->|"a run fell short"| feedback
+    generate -.->|"a run fell short, or proved a change"| feedback
+    improve -.->|"a run fell short, or proved a change"| feedback
     release --> update["You update the plugin<br/>claude plugin update project-agents@project-agents-marketplace<br/>then start a new session"]
     update -->|"a session start says when the team is behind<br/>/project-agents:improve-agents brings it to the new version"| team
 ```
@@ -127,7 +127,7 @@ you type them.
 | `/project-agents:choose-models` | "Choose the models of my agents", "there is a new model, update my agents" | Looks up the current models, shows what each agent runs on, gives advice per agent with the reason, and lets you click your choice. See "Choosing models and effort yourself" |
 | `/project-agents:status` | Typed only | One screen: the team's version against the plugin, which files you changed, what an agent start loads, your stored choices, and the next step. Reads only. It costs nothing in sessions where you don't type it |
 | `/project-agents:generate-project-agents` (remove) | "Remove the agent team of this project" | Shows what would be deleted and what stays, then removes what the plugin wrote after your yes. See "Removing the team" |
-| `/project-agents:feedback` | Typed only | Drafts an anonymous improvement or idea for the maintainer. Posts nothing until you approved the exact text. It costs nothing in sessions where you don't type it |
+| `/project-agents:feedback` | Typed only | Drafts an anonymous improvement, idea or test result for the maintainer. Posts nothing until you approved the exact text. It costs nothing in sessions where you don't type it |
 
 **Follow-ups inside a run**
 
@@ -463,17 +463,23 @@ you. Removing a team does not uninstall the plugin: that is
 ## Sharing feedback with the maintainer
 
 The plugin gets better through what real projects show. After a run, Claude may offer, in one line, to draft
-feedback when it had to improvise or when your project does something other projects could use. The skill starts
+feedback when it had to improvise, when your project does something other projects could use, or when the run showed
+whether a recent change of the plugin works. The skill starts
 only when you type `/project-agents:feedback`, after such an offer or whenever you like; that keeps it out of every
 other session.
 
-- There are two kinds: an **improvement** (what fell short and what would fix it) and an **idea** (a structure,
-  agent, convention or workflow from your project, described in general terms).
+- There are three kinds: an **improvement** (what fell short and what would fix it), an **idea** (a structure,
+  agent, convention or workflow from your project, described in general terms) and a **result**.
+- A result answers an open check: a change of the plugin that still waits for proof on a real project, such as
+  "does the planner deliver its plan within its turn limit?". A plain "it works" is as useful as a failure. The draft
+  keeps what a script counted apart from what the session saw, and goes as a comment on the issue of that check.
+  `feedback.py checks` lists them; you never have to run anything for it.
 - Your project stays anonymous. The draft names no project, company or person, and holds no paths, ticket keys or
   copied files. A script checks the draft for exactly those things.
 - Nothing is sent without you. You read the full text and approve it; until then the draft says its consent is
   pending, and no link is made for it. Then you choose: open a prefilled issue in your browser and submit it
-  yourself, let Claude post it with the GitHub CLI under your account, or keep the text. The GitHub CLI is offered
+  yourself, let Claude post it with the GitHub CLI under your account, or keep the text. A result can't be prefilled:
+  you get the issue's link and a file with the text to paste. The GitHub CLI is offered
   only when it is installed and signed in; several drafts each get their own link.
 - No double reports. Drafts stay in your temp folder, and `feedback.py list` shows each one with its state
   (unfinished, waiting for your approval, approved, linked, posted), so a second session sees what a first one
@@ -516,6 +522,7 @@ noted. The scan asks git which instruction files it does not track (`git ls-file
 | `python …/scripts/validate_agents.py .claude/agents --claude-md CLAUDE.md` | Checks the agent files and the table in `CLAUDE.md`: errors, and warnings about cost |
 | `python …/scripts/claude_md_block.py show CLAUDE.md` | Prints the block the plugin manages in `CLAUDE.md` |
 | `python project-agents/skills/feedback/scripts/feedback.py list` | Lists your feedback drafts in the temp folder, newest first, with title and state |
+| `python project-agents/skills/feedback/scripts/feedback.py checks --root .` | Lists the changes of the plugin that wait for a run on a real project, and which of them yours can answer. Sends nothing |
 | `python …/scripts/manifest.py setting . update_notice=never` | No line at session start when the team is behind the plugin. **Writes** the manifest |
 | `python …/scripts/manifest.py remove . --dry-run` | Shows what removing the team would delete and keep. Without `--dry-run` it **deletes** those files |
 | `python …/scripts/apply_edits.py . <edits file> --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |

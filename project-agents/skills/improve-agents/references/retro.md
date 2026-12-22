@@ -158,3 +158,6 @@ python "<scripts>/apply_edits.py" . <edits file> --ids RP1,RP3
 
 Tell the user that a changed agent is used from its next delegation on, and that a changed skill or CLAUDE.md is
 read by a new session. Suggest committing the changes together with the retro report.
+
+Then the closing offer under "Feedback to the plugin's maintainer" in SKILL.md, with `checks --run retro`, when there is a
+reason for it. The retro report never mentions it.

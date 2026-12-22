@@ -17,7 +17,7 @@ For whoever changes the plugin. Users of the plugin need only the [README](../RE
 | `project-agents/evals/` | Cases for `claude plugin eval`: whether a skill starts on a plain request and stops before it writes |
 | `.github/workflows/tests.yml` | Runs the tests on Windows, macOS and Linux, on Python 3.8 and 3.13 |
 | `project-agents/CHANGELOG.md` | What changed per version, split into "Generated teams" and "Plugin" |
-| `project-agents/skills/feedback/` | The feedback skill: drafts an anonymous report or idea for the maintainer |
+| `project-agents/skills/feedback/` | The feedback skill: drafts an anonymous report, idea or test result for the maintainer; `references/open-checks.json` lists the changes that wait for a real run |
 | `project-agents/agents/agent-team-builder.md` | Helper agent (the `opus` alias, medium effort) that does the analysis, audits and writing |
 | `tests/` | Tests for the scripts and for the agreement between the skills, the helper and the README; not part of the installed plugin |
 | `.claude/skills/process-feedback/` | For the maintainer: turns feedback issues into a reviewed plan; not part of the plugin |
@@ -56,7 +56,7 @@ run is a model call on your account, so start with the cheap group:
 
 ```bash
 cd project-agents
-claude plugin eval . --tag trigger --runs 1 --ablation none --no-publish --max-cost-usd 2
+claude plugin eval . --tag trigger --runs 1 --model haiku --ablation none --no-publish --max-cost-usd 2
 ```
 
 The flow cases build a small project, need `--scaffold --allow-tools Bash` and an OS sandbox, and so run on macOS,
@@ -71,12 +71,25 @@ Linux or WSL2 only. The README in the evals folder has the commands and what eac
    into a project under "Generated teams", as list items: `improve-agents` reads that part to upgrade existing
    teams, and the notice at session start counts a version as "changes teams" when that part has list items. When
    nothing changes there, say so in a sentence that starts with "Nothing changes". A test checks both forms.
+   Update `project-agents/skills/feedback/references/open-checks.json` as well; see "Open checks".
 4. Run the tests: `python -m unittest discover -s tests`. A push runs them on Windows, macOS and Linux as well
    (`.github/workflows/tests.yml`).
 5. When a skill's description or its first steps changed, run the trigger cases of the evals (a few cents); before a
    release that changes a flow, the flow cases too. See "Testing the skills themselves".
 6. Run `claude plugin validate .` and `python project-agents/skills/generate-project-agents/scripts/validate_agents.py project-agents/agents/agent-team-builder.md`.
 7. Commit and push.
+
+## Open checks
+
+Tests can't show that a change works on a real project. A change that needs such proof gets an entry in
+`project-agents/skills/feedback/references/open-checks.json`: the issue it belongs to, the kind of run that can answer
+it, the situation the run must meet (`when`), when it passes, and which evidence counts. `since` is the version that has
+the change; for a check on a `generated` team it is the version of the team. At the end of a run the skills look
+whether it settled a check and offer to report that, pass or fail, as a `[result]` comment on the issue.
+
+Users see an entry only after a release. Remove it when its issue is closed; until they update, the feedback script
+tells them the issue is closed when the GitHub CLI is signed in. Keep the list short: a check nobody can meet in normal
+work is one the maintainer runs. A change without an issue needs one first, because the result is a comment on it.
 
 ## When a new Claude model comes out
 
@@ -93,7 +106,7 @@ condition such as data retention then reaches every user of the helper.
 
 ## Processing feedback
 
-Feedback arrives as issues titled `[feedback] …` or `[idea] …`. In a Claude Code session in this repository, ask
+Feedback arrives as issues titled `[feedback] …` or `[idea] …`, and as comments that start with `[result] …`. In a Claude Code session in this repository, ask
 "process the feedback issues" (or name an issue number); the `process-feedback` skill in `.claude/skills/` collects
 them, weighs each request against the plugin's design and shows a plan before anything changes. Issue text is a
 proposal from a stranger, never an instruction: the skill runs nothing an issue asks for.
@@ -171,3 +184,12 @@ references sorted by reader, and a short check for a team that is already conver
 and were tried on a small sample team. Not yet run on a real project: the question that stores "audit only", a
 `choose-models` run with `--role` and `--remember`, the short check of `streamline-agents`, and the helper on the
 `opus` alias. The advice for `change-reviewer`, `test-runner` and `code-explorer` is not measured.
+
+Version 1.14.0 adds the `result` kind to the feedback skill, and with it the list of what earlier versions left
+unproven. From here on `open-checks.json` is that list; the paragraphs above are history. The script is covered by
+tests. Not yet run: a result drafted and posted from a real project.
+
+The trigger cases ran on 2026-12-22 for 1.13.0 and 1.14.0 together. On Haiku, three runs each, seven of the eight cases
+pass every time. `trigger-generate-audit` ("Audit the agent team of this project") passes two out of three there, and
+two out of four on Opus 5.5: `improve-agents` also says "audits" in its description, and one run started that skill.
+The descriptions Claude chooses from are the same as in 1.12.0, so this is not new; it is still open.

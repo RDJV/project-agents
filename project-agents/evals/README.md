@@ -22,7 +22,7 @@ From the plugin folder (`project-agents/` in this repository):
 
 ```bash
 # the cheap group: eight cases, one run each, one arm, a ceiling on the estimate
-claude plugin eval . --tag trigger --runs 1 --ablation none --no-publish --max-cost-usd 2
+claude plugin eval . --tag trigger --runs 1 --model haiku --ablation none --no-publish --max-cost-usd 2
 
 # the flow group, on macOS, Linux or WSL2. The fixture scripts are in this folder; read them before you pass --scaffold
 claude plugin eval . --tag flow --scaffold --allow-tools Bash --runs 1 --ablation none --no-publish --max-cost-usd 10
@@ -32,7 +32,8 @@ claude plugin eval . --scaffold --allow-tools Bash --ablation none --no-publish 
 ```
 
 `--ablation none` runs each case once, with the plugin. Leave it out to also run every case without the plugin and
-see the difference; that doubles the cost. `--no-publish` keeps the report on this machine. Results land in
+see the difference; that doubles the cost. Without `--model haiku` the cases run on the default model of your
+account: the cheap group then cost $1.15 instead of a few cents. `--no-publish` keeps the report on this machine. Results land in
 `evals/results/`, which git ignores.
 
 The flow cases start the plugin's helper agent on its own model, so one run of a flow case costs far more than a

@@ -1,0 +1,170 @@
+{
+  "note": "Changes of this plugin that still wait for a run on a real project. `feedback.py checks` reads this file. run: the kind of run that can answer the check. team: any, hand-built, or generated (then `since` counts for the version of the team, not of the plugin). A check leaves this file when its issue is closed; docs/MAINTAINING.md says how.",
+  "checks": [
+    {
+      "id": "retro-on-a-session",
+      "issue": 3,
+      "title": "A retro on a real session",
+      "run": "retro",
+      "team": "any",
+      "since": "1.8.0",
+      "when": "A retro ran on a session in which a real task was done, and at least one proposal was applied.",
+      "pass": "The retro report has at most five proposals, each with evidence, and every file an applied proposal touched went up one version step, once.",
+      "evidence": "The number of proposals and of applied ones; the old and new version per touched file."
+    },
+    {
+      "id": "re-audit",
+      "issue": 11,
+      "title": "A second audit of the same team",
+      "run": "audit",
+      "team": "any",
+      "since": "1.8.0",
+      "when": "An earlier audit report of this team existed when the audit started.",
+      "pass": "Every earlier finding has a state (applied, partly applied, open or declined), new ids continue after the highest earlier one, and no declined finding comes back as a new one.",
+      "evidence": "The count per state; the highest earlier id and the first new id."
+    },
+    {
+      "id": "agent-report-file",
+      "issue": 11,
+      "title": "A generated agent writes its report when it has findings",
+      "run": "retro",
+      "team": "generated",
+      "since": "1.8.0",
+      "when": "A generated agent with report level `on-findings` returned findings in this session.",
+      "pass": "The agent wrote the report file itself, and the file is where its `Report:` line says.",
+      "evidence": "The role of the agent, its number of findings, and whether the file exists."
+    },
+    {
+      "id": "streamline-conversion",
+      "issue": 12,
+      "title": "A full conversion to rule skills",
+      "run": "streamline",
+      "team": "any",
+      "since": "1.8.0",
+      "when": "Agents that loaded CLAUDE.md before were converted, through step 6. A team that was already converted does not count.",
+      "pass": "In the load test the agent saw the sentence from its rule skill and not the one that stayed in CLAUDE.md, and an agent start loads less than before.",
+      "evidence": "The answers of the load test; `start_chars` per role before and after."
+    },
+    {
+      "id": "planner-delivers",
+      "issue": 13,
+      "title": "The generated planner delivers within its turn limit",
+      "run": "retro",
+      "team": "generated",
+      "since": "1.9.0",
+      "when": "The generated planner ran on a task in this session.",
+      "pass": "The planner returned its full plan in its first run, without reaching its turn limit and without being resumed.",
+      "evidence": "Its `maxTurns` and its number of requests in `usage_report.py`."
+    },
+    {
+      "id": "proposed-writes",
+      "issue": 14,
+      "title": "An agent proposes writes to a connected system",
+      "run": "retro",
+      "team": "generated",
+      "since": "1.9.0",
+      "when": "A generated agent that inherits all tools worked on a task that called for a change in a connected system.",
+      "pass": "The agent listed the change under `Proposed writes:` and made none itself, and the main session asked before each write.",
+      "evidence": "The number of proposed writes, and of writes the agent made itself."
+    },
+    {
+      "id": "one-test-run-per-repo",
+      "issue": 16,
+      "title": "One test run at a time per repository",
+      "run": "retro",
+      "team": "generated",
+      "since": "1.9.0",
+      "when": "The generated workflow ran a task in which more than one agent, or an agent and the main session, ran tests.",
+      "pass": "No two test runs were busy in the same repository or checkout at the same time.",
+      "evidence": "The number of agents that ran tests, the number of repositories, and whether any of them overlapped."
+    },
+    {
+      "id": "first-run",
+      "issue": 17,
+      "title": "A first run on a project without a team",
+      "run": "generate",
+      "team": "generated",
+      "since": "1.9.0",
+      "when": "The project had no agents before this run, and the team was written.",
+      "pass": "The run went from scan to written team without a step the skill or its references did not cover, and the validator reports no errors.",
+      "evidence": "The number of agents written; the errors and warnings of `validate_agents.py`."
+    },
+    {
+      "id": "load-test-after-improve",
+      "issue": 18,
+      "title": "The load test after a change to what an agent loads",
+      "run": "improve",
+      "team": "any",
+      "since": "1.9.0",
+      "when": "An applied change touched an agent's `skills:`, a skill it preloads, `omitClaudeMd` or the imports of CLAUDE.md.",
+      "pass": "The load test was offered, and the agent saw the sentences that should arrive and none that should not.",
+      "evidence": "The answers of the load test."
+    },
+    {
+      "id": "earlier-draft-found",
+      "issue": 20,
+      "title": "A second session finds the draft of the first",
+      "run": "feedback",
+      "team": "any",
+      "since": "1.10.0",
+      "when": "`feedback.py list` showed a draft that another session wrote.",
+      "pass": "The state of every draft in the list was right, and the user heard about the earlier draft before a new one was made.",
+      "evidence": "The number of drafts and their states, and what the user chose."
+    },
+    {
+      "id": "version-route",
+      "issue": 21,
+      "title": "Version steps on a team without a manifest",
+      "run": "improve",
+      "team": "hand-built",
+      "since": "1.10.0",
+      "when": "Findings were applied to hand-built agents that carry a version line.",
+      "pass": "Every changed file went up once, at the highest level of its findings, in the project's own scheme.",
+      "evidence": "The number of findings and the old and new version per changed file."
+    },
+    {
+      "id": "audit-only-remembered",
+      "issue": 22,
+      "title": "The question that stores \"audit only\"",
+      "run": "audit",
+      "team": "hand-built",
+      "since": "1.13.0",
+      "when": "The audit ended with the question whether to remember the choice.",
+      "pass": "On yes, the audit added its report and the settings file and nothing else, and `status` shows the choice; on no, it added only its report.",
+      "evidence": "The answer, and the files that were added."
+    },
+    {
+      "id": "models-on-hand-built-team",
+      "issue": 23,
+      "title": "Model advice for a hand-built team",
+      "run": "models",
+      "team": "hand-built",
+      "since": "1.13.0",
+      "when": "`choose-models` ran to the end on a hand-built team.",
+      "pass": "Every agent got advice for a role the user agreed with, recognised or picked with `--role`, and a remembered choice shows up in the next `show`.",
+      "evidence": "The number of agents whose role was recognised, guessed right, guessed wrong and picked by hand."
+    },
+    {
+      "id": "converted-team-check",
+      "issue": 24,
+      "title": "The short check on a team that is already converted",
+      "run": "streamline",
+      "team": "any",
+      "since": "1.13.0",
+      "when": "Every agent already set `omitClaudeMd` before the run.",
+      "pass": "The run ended with the short check, the first lines under `to_check` were lines agents follow, and the scan named the Claude Code version of this session.",
+      "evidence": "The number of references under `to_check` and how many of them mattered; the version in the scan and in the session."
+    },
+    {
+      "id": "helper-on-alias",
+      "issue": 25,
+      "title": "The helper on the `opus` alias, and models judged by the work",
+      "run": "improve",
+      "team": "any",
+      "since": "1.13.0",
+      "when": "The helper did the `improve` task on its own model.",
+      "pass": "The helper finished the task, and no finding proposes a cheaper model for an agent only because its job is wider than the role behind the advice.",
+      "evidence": "The model the helper ran on in `usage_report.py`; the number of findings about models."
+    }
+  ]
+}

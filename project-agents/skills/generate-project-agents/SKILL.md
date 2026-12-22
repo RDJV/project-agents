@@ -259,7 +259,15 @@ Mention once that the team can learn from its own sessions: after a task in whic
 - you had to improvise: the skill or a reference didn't cover the situation, two rules contradicted each other, or a script missed or misread something (the helper lists these under `Plugin notes:`);
 - the project has a structure, agent, convention or workflow that would help other projects too.
 
-Say what you would report in one sentence and ask whether to draft it, for example: "The scanner missed this project's migration folder; shall I draft a short report for the plugin's maintainer? You read it before anything is sent." The feedback skill starts only when the user types it, so on yes ask them to type `/project-agents:feedback` in this session: it then drafts from what this run found, writes the draft outside the project, keeps the project anonymous, and sends nothing until the user approved the exact text. Don't offer when the run went by the book, when `settings.feedback` is `never`, or a second time in the same session. An audit that promised to write one file still writes one file: the draft never goes into the project.
+Say what you would report in one sentence and ask whether to draft it, for example: "The scanner missed this project's migration folder; shall I draft a short report for the plugin's maintainer? You read it before anything is sent." The feedback skill starts only when the user types it, so on yes ask them to type `/project-agents:feedback` in this session: it then drafts from what this run found, writes the draft outside the project, keeps the project anonymous, and sends nothing until the user approved the exact text. Don't offer when the run went by the book and settled no open check, when `settings.feedback` is `never`, or a second time in the same session. An audit that promised to write one file still writes one file: the draft never goes into the project.
+
+**A result.** Some changes of this plugin still wait for proof on a real project. Before the offer, run
+
+```bash
+python "${CLAUDE_SKILL_DIR}/../feedback/scripts/feedback.py" checks --run generate --root .     # after an audit: --run audit
+```
+
+It names the open checks this kind of run can answer, often none, and sends nothing. When this run met a check's `when`, the offer may name the outcome, pass or fail: "This was a first run on a project without a team, and it went as intended; the maintainer still waits for that. Shall I draft a short result?" Judge by what the run showed, do no extra work for it, and keep it to one offer in total: something that fell short goes first.
 
 **Storing a no.** When the user declines the offer, drop it. With a manifest, store it: `manifest.py setting . feedback=never`. Without one, ask once whether to remember it, and say that this adds one small file, `.claude/generate-project-agents.json`, with that setting only; on no, write nothing.
 

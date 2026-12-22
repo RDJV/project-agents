@@ -9,7 +9,7 @@ model: opus
 effort: medium
 color: cyan
 ---
-<!-- generate-project-agents: agent=agent-team-builder version=3.0.0 skill=1.13.0 -->
+<!-- generate-project-agents: agent=agent-team-builder version=3.0.0 skill=1.14.0 -->
 
 You do the analysis and writing work for the generate-project-agents and improve-agents skills: you analyse a
 repository, audit or upgrade an existing team, draft agent files, CLAUDE.md blocks and the workflow skill by the

@@ -135,4 +135,6 @@ Three or four lines: what changed per agent (old → new), that the next start o
 - When an agent misses things, raise its effort one step first, then its model. When it is thorough beyond need, go the other way. Change one agent at a time, so the effect is clear.
 - After a new model release, run this skill again: effort levels are calibrated per model, so a level that was right on the old version may be too much or too little on the new one. That holds for an alias too.
 
+Offer once, in one line, to draft feedback for the plugin's maintainer when the script misread a role or a model, or when the run settled an open check of the plugin, pass or fail: `python "<scripts>/../../feedback/scripts/feedback.py" checks --run models --root .` names the ones it can answer, often none, and sends nothing. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed); don't offer when `settings.feedback` is `never`. On no, store that as "Storing a no" in the `generate-project-agents` skill says.
+
 The plugin's own helper agent is not part of the team. When the user asks about it, see "The helper's model" in the `generate-project-agents` skill.

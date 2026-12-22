@@ -184,6 +184,7 @@ itself.
    ```
 
    The file is meant to be committed, so teammates don't get the question either. On no, write nothing, and say that the next run asks the standard question again. The same file can hold `feedback=never` and the model choices of the `choose-models` skill.
+7. Close with the offer under "Feedback to the plugin's maintainer" in SKILL.md, when there is a reason for it; its check command takes `--run audit`.
 
 **Delegation.** Besides the usual lines (task `audit`, project root, skill directory, `Subject:`, `Date:`), give:
 

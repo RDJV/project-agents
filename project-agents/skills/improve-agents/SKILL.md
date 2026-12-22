@@ -212,4 +212,14 @@ Ask which numbers to apply: all, a selection, or none.
 
 ## Feedback to the plugin's maintainer
 
-Offer once, in one line, to draft feedback when the run gave a concrete reason: a false validator warning, a scan number that did not match the files, a step you had to work out by hand. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed), so it drafts from what this run found. On no, store that as "Storing a no" in the `generate-project-agents` skill says. Don't offer when the run went by the book, when `settings.feedback` is `never`, or a second time in the same session.
+Offer once, in one line, to draft feedback when the run gave a concrete reason: a false validator warning, a scan number that did not match the files, a step you had to work out by hand. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed), so it drafts from what this run found. On no, store that as "Storing a no" in the `generate-project-agents` skill says.
+
+A run that settled an open check of the plugin, pass or fail, is a reason too. This names the checks the run can answer, often none, and sends nothing:
+
+```bash
+python "<scripts>/../../feedback/scripts/feedback.py" checks --run improve --root .     # after a retro: --run retro
+```
+
+After a retro these are about the session itself: whether the planner delivered, whether two agents ran tests at once. Use what step 1 of the retro collected; do no extra work for it. "A result" in the `generate-project-agents` skill has the rule. One offer in total: something that fell short goes first.
+
+Don't offer when the run went by the book and settled no open check, when `settings.feedback` is `never`, or a second time in the same session.
