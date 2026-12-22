@@ -1,43 +1,18 @@
 # project-agents
 
-A Claude Code plugin that sets up a tailored team of subagents for a repository or multi-repo workspace.
+A Claude Code plugin that sets up a team of subagents fitted to your repository or multi-repo workspace, and keeps
+that team current and cheap to run.
 
-It scans the project, proposes a small team (planner, code reviewer, test writer, security/dependency checker and
-specialists the codebase calls for), and after your approval writes:
+It scans the project and proposes a small team: a planner, a code reviewer, a test writer, a security and dependency
+checker, and the specialists your codebase gives evidence for. After you approve, it writes:
 
-- the agents to `.claude/agents/`, each with fixed sections, boundaries, a version and a fixed report format;
-- a managed block in `CLAUDE.md` so Claude knows when to delegate;
-- a project-specific `<project>-workflow` skill that plans, asks for approval, implements and verifies.
+- the agents to `.claude/agents/`, each with a stated model, fixed boundaries, a version and a fixed report format;
+- a marked block in `CLAUDE.md`, so Claude knows when to delegate;
+- a `<project>-workflow` skill that plans, asks for your approval, implements and verifies.
 
-Agents return about ten lines to the main session and, when there is something to record, write a detailed report
-to `docs/agents/<agent>/v<version>-<subject>-<date>.md`. See "What a team costs to run".
+Nothing is written before you approve a proposal, and everything it writes can be taken out again with one command.
 
-A project that already has a hand-built team is not treated as a blank slate: the skill asks first, and can run a
-read-only audit that writes nothing but a report. See "Using this on a project that already has a team".
-
-After you update the plugin, the `improve-agents` skill brings a team you generated earlier up to the new version
-and checks what it costs in tokens. See "Upgrading an existing team".
-
-When CLAUDE.md is large, every agent start pays for all of it. The `streamline-agents` skill guides you through
-giving each agent only the rules of its role, while the main session keeps every rule. See "Making agents start
-lighter".
-
-## Contents
-
-| Path | What |
-|---|---|
-| `.claude-plugin/marketplace.json` | Makes this repository a plugin marketplace |
-| `project-agents/.claude-plugin/plugin.json` | Plugin manifest; its `version` is the version of the skill |
-| `project-agents/skills/generate-project-agents/` | The skill: `SKILL.md`, `references/`, `scripts/` |
-| `project-agents/skills/improve-agents/` | The skill that upgrades an existing team after a plugin update, audits its token use, and runs a retro on a finished session |
-| `project-agents/skills/streamline-agents/` | The skill that guides you through role skills: each agent starts with only the rules of its role |
-| `project-agents/CHANGELOG.md` | What changed per version, split into "Generated teams" and "Plugin" |
-| `project-agents/skills/feedback/` | The feedback skill: drafts an anonymous report or idea for the maintainer |
-| `project-agents/agents/agent-team-builder.md` | Helper agent (`claude-opus-5-5`, medium effort) that does the analysis, audits and writing |
-| `tests/` | Tests for the scripts; not part of the installed plugin |
-| `.claude/skills/process-feedback/` | For the maintainer: turns feedback issues into a reviewed plan; not part of the plugin |
-
-## Install
+## Quick start
 
 Inside a Claude Code session:
 
@@ -46,44 +21,47 @@ Inside a Claude Code session:
 /plugin install project-agents@project-agents-marketplace
 ```
 
-Or from a terminal, which is the route to take when the `/plugin` command is not available in your editor
-extension. This needs the Claude Code CLI; if `claude --version` does not work, install it first with
-`npm install -g @anthropic-ai/claude-code`.
+Start a new session in the project you want agents for and ask:
 
-```bash
-claude plugin marketplace add RDJV/project-agents
-claude plugin install project-agents@project-agents-marketplace
+```text
+Set up an agent team for this project
 ```
 
-Start a new session afterwards. Then, in the project you want agents for, ask "Set up an agent team for this
-project", or type `/project-agents:generate-project-agents`.
+Claude scans the project, shows a proposal and asks its questions on one screen. Approve, and the team is written.
+From then on, ask "plan ABC-123" or "implement this feature" and the workflow starts on its own. Type
+`/project-agents:status` at any time to see where the team stands and what to do next.
 
-To enable it for everyone who works in a project, add this to that project's `.claude/settings.json`:
+You need Python 3.8 or newer on your PATH; see "Requirements". No `/plugin` command in your editor? See "Install:
+other routes".
 
-```json
-{
-  "extraKnownMarketplaces": {
-    "project-agents-marketplace": {
-      "source": { "source": "github", "repo": "RDJV/project-agents" }
-    }
-  },
-  "enabledPlugins": { "project-agents@project-agents-marketplace": true }
-}
+## What a proposal looks like
+
+An example for a small TypeScript project. Yours follows what the scan finds in your project.
+
+```text
+Proposed team (4 agents)
+
+| Agent                       | Purpose                     | Model / effort  | Report      | Chosen on                              |
+|-----------------------------|-----------------------------|-----------------|-------------|----------------------------------------|
+| planner                     | Implementation plans        | opus / high     | always      | Always included                        |
+| code-reviewer               | Reviews a finished step     | haiku / medium  | on-findings | eslint in package.json, CI runs lint   |
+| test-writer                 | Tests for changed behaviour | sonnet / medium | on-findings | vitest, tests/ with 14 files           |
+| security-dependency-checker | Dependencies, sensitive code| sonnet / medium | on-findings | package-lock.json, auth code in src/   |
+
+Left out: migration-specialist (no migrations found), docs-writer (docs are one README).
+
+Will write:
+  .claude/agents/<4 files>
+  .claude/skills/parcel-tracker-workflow/SKILL.md
+  CLAUDE.md (one marked block; the rest of the file stays yours)
+Reports go to docs/agents/<agent>/, committed.
+
+1. The team:   Approve as proposed / Change something / Stop
+2. Reports:    docs/agents, committed / docs/agents, ignored by git / Another folder
 ```
 
-**What the plugin costs when you don't use it.** The names and descriptions of its four skills and its helper agent
-load into every session of every project where the plugin is enabled: together about 1,400 characters. The skills
-themselves load only when one runs. After a normal install that is every project on your machine. To have it in one
-project only, install it there with a narrower scope, from a terminal in that project:
-
-```bash
-claude plugin install project-agents@project-agents-marketplace --scope local     # only you, only this project
-claude plugin install project-agents@project-agents-marketplace --scope project   # everyone who works in this project
-```
-
-If it is already installed for your user, set `"project-agents@project-agents-marketplace": false` under
-`enabledPlugins` in `~/.claude/settings.json` and `true` in the project's `.claude/settings.local.json`: the local
-setting wins over the project's, and the project's over the user's.
+Say "use sonnet for the code-reviewer" or "drop the test-writer" and the proposal changes; the choice is stored, so
+later runs keep it.
 
 ## How it fits together
 
@@ -100,11 +78,13 @@ flowchart TD
         work["Daily work<br/>/#lt;project#gt;-workflow: plan, approve, build, review"]
         improve["/project-agents:improve-agents<br/>retro on a session, or a token audit"]
         streamline["/project-agents:streamline-agents<br/>each agent loads only the rules of its role"]
+        status["/project-agents:status<br/>where the team stands, and the next step"]
         install --> generate --> team --> work
         work -->|"after a task"| improve
         improve -->|"changes you approved"| team
         team -.->|"agents start heavy"| streamline
         streamline -.-> team
+        team -.->|"any time"| status
     end
 
     subgraph feedbackLoop["Feedback loop"]
@@ -118,17 +98,18 @@ flowchart TD
     generate -.->|"a run fell short"| feedback
     improve -.->|"a run fell short"| feedback
     release --> update["You update the plugin<br/>claude plugin update project-agents@project-agents-marketplace<br/>then start a new session"]
-    update -->|"/project-agents:improve-agents<br/>brings the team to the new version"| team
+    update -->|"a session start says when the team is behind<br/>/project-agents:improve-agents brings it to the new version"| team
 ```
 
 Updating is up to you: an installed plugin does not change by itself. After an update, `improve-agents` reads the
 "Generated teams" part of the changelog and proposes only what applies to your team; a release that changes
-nothing there needs no step in your project.
+nothing there needs no step in your project, and gives no notice at session start.
 
 ## Commands
 
 Everything works by asking in plain words; the slash commands do the same and are there when you want to be explicit.
-Nothing is written to your project before you approved a proposal.
+Nothing is written to your project before you approved a proposal. The two "typed only" commands start only when
+you type them.
 
 **Skills of the plugin**
 
@@ -140,6 +121,8 @@ Nothing is written to your project before you approved a proposal.
 | `/project-agents:improve-agents` | "Improve the agents of this project" | After a plugin update: brings your team to the new version and checks what it costs in tokens. Shows findings `I1`, `I2` … with a diff |
 | `/project-agents:improve-agents` (retro) | "Run a retro on this session" | After a finished task: what went well and wrong, whether earlier changes worked, and at most five proposed changes to the agents. Works on a hand-built team too |
 | `/project-agents:streamline-agents` | "Make the agents of this project start lighter" | Measures what every agent start loads, and guides you step by step through moving the rules agents need into skills per role. One agent is converted and checked first |
+| `/project-agents:status` | Typed only | One screen: the team's version against the plugin, which files you changed, what an agent start loads, your stored choices, and the next step. Reads only. It costs nothing in sessions where you don't type it |
+| `/project-agents:generate-project-agents` (remove) | "Remove the agent team of this project" | Shows what would be deleted and what stays, then removes what the plugin wrote after your yes. See "Removing the team" |
 | `/project-agents:feedback` | Typed only | Drafts an anonymous improvement or idea for the maintainer. Posts nothing until you approved the exact text. It costs nothing in sessions where you don't type it |
 
 **Follow-ups inside a run**
@@ -159,6 +142,48 @@ Nothing is written to your project before you approved a proposal.
 |---|---|---|
 | `/<project>-workflow` | "Plan ABC-123", "implement this feature", "fix this bug" | The generated workflow: sizes the task, plans with the planner, asks your approval, implements, and verifies with the reviewers that apply |
 | `/agents` | | Claude Code's own list of the agents in this project, with their model and tools |
+
+## Install: other routes
+
+"Quick start" has the two commands for inside a session. When the `/plugin` command is not available in your editor
+extension, install from a terminal. That needs the Claude Code CLI; if `claude --version` does not work, install it
+first with `npm install -g @anthropic-ai/claude-code`.
+
+```bash
+claude plugin marketplace add RDJV/project-agents
+claude plugin install project-agents@project-agents-marketplace
+```
+
+Start a new session afterwards.
+
+To enable it for everyone who works in a project, add this to that project's `.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "project-agents-marketplace": {
+      "source": { "source": "github", "repo": "RDJV/project-agents" }
+    }
+  },
+  "enabledPlugins": { "project-agents@project-agents-marketplace": true }
+}
+```
+
+**What the plugin costs when you don't use it.** The names and descriptions of three skills and the helper agent
+load into every session of every project where the plugin is enabled: together about 1,100 characters. The `status`
+and `feedback` skills are typed only and add nothing. The skills themselves load only when one runs. At session
+start the plugin runs one short script (about a fifth of a second) that speaks only when your team is behind the
+plugin; see "Upgrading an existing team". After a normal install that is every project on your machine. To have it in one
+project only, install it there with a narrower scope, from a terminal in that project:
+
+```bash
+claude plugin install project-agents@project-agents-marketplace --scope local     # only you, only this project
+claude plugin install project-agents@project-agents-marketplace --scope project   # everyone who works in this project
+```
+
+If it is already installed for your user, set `"project-agents@project-agents-marketplace": false` under
+`enabledPlugins` in `~/.claude/settings.json` and `true` in the project's `.claude/settings.local.json`: the local
+setting wins over the project's, and the project's over the user's.
 
 ## Update to the latest version
 
@@ -233,13 +258,43 @@ planner's step list comes back in full. The report level decides when a report f
 
 A report has a fixed, compact form: a summary, then per finding the evidence and a suggested fix.
 
+**Measuring it.** The plugin can count what your sessions really used, per agent, from the session logs Claude Code
+keeps on your machine:
+
+```bash
+python project-agents/skills/generate-project-agents/scripts/usage_report.py . --sessions 10
+```
+
+```text
+Token use of 3 sessions in C:/work/parcel-tracker, 2026-12-18 to 2026-12-21
+  Agent          Starts  Start size   Input  Cache write  Cache read   Output  Share  Model
+  main session        3      41,200   1,204      310,455   6,120,300   58,300    71%  claude-opus-5-5
+  planner             3      18,900     310       61,200     240,100   21,700    19%  claude-opus-5-5
+  code-reviewer       7      12,400     140       88,300     410,900    9,800     8%  claude-haiku-5-5
+  test-writer         2      13,100      96       27,000     150,200    6,100     2%  claude-sonnet-5-5
+```
+
+`Starts` is how often an agent ran; `Start size` is what one start loads before the agent does anything. Run it
+before and after a change to see what the change did. It reads only numbers and names from the logs, never a prompt
+or an answer, and sends nothing anywhere. The numbers are token counts, not a bill, and the log format is internal
+to Claude Code: when a release changes it, the script says it could not read the logs, and `/usage` is the source.
+`improve-agents` runs this for you.
+
 ## Upgrading an existing team
 
 A team stays as it was generated until you ask for more. After you update the plugin (see "Update to the latest
 version"), ask in the project: "Improve the agents of this project", or run `/project-agents:improve-agents`.
 
-1. It reads the team, the manifest and, if you paste them, the attribution rows of `/usage` and the output of
-   `/context`.
+**You are told when it matters.** At session start the plugin compares the version your team matches with the
+installed plugin. When a release in between changed what a team gets, you see one line that names those releases and
+the command. A release that changed only the plugin itself gives no line. To turn the line off in a project:
+
+```bash
+python project-agents/skills/generate-project-agents/scripts/manifest.py setting . update_notice=never
+```
+
+1. It reads the team and the manifest, and counts the tokens of your recent sessions per agent (see "Measuring
+   it"). Without session logs it asks you to paste the attribution rows of `/usage` and the output of `/context`.
 2. It compares the team with the current plugin version. Which version a team matches is in the manifest
    (`team_version`); what changed since is in the [changelog](project-agents/CHANGELOG.md).
 3. It checks token use: models and effort, what loads on every run, how often agents run, and what they return.
@@ -350,6 +405,27 @@ depends on another one is refused when you leave that other one out, with its id
 changed file with its size before and after. If your project has its own improvement skill, it can take the edits
 file instead.
 
+## Removing the team
+
+The manifest records what the plugin wrote, so it can take exactly that out again. Ask "Remove the agent team of
+this project", or run it yourself:
+
+```bash
+python project-agents/skills/generate-project-agents/scripts/manifest.py remove . --dry-run   # shows, changes nothing
+python project-agents/skills/generate-project-agents/scripts/manifest.py remove .
+```
+
+| Deleted | Kept |
+|---|---|
+| The generated agents and the workflow skill, as long as you did not edit them | Files you edited by hand since they were generated (add `--include-edited` to delete those too) |
+| The marked block in each `CLAUDE.md`; the rest of the file stays as it is | Agents you wrote yourself, and a hand-built team you adopted |
+| The manifest with your stored choices | The reports the agents wrote, under `docs/agents/` |
+| Folders that became empty | Everything else in your project |
+
+A `CLAUDE.md` that held nothing but the block is deleted, because the plugin created it. Nothing is committed for
+you. Removing a team does not uninstall the plugin: that is
+`claude plugin uninstall project-agents@project-agents-marketplace`.
+
 ## Sharing feedback with the maintainer
 
 The plugin gets better through what real projects show. After a run, Claude may offer, in one line, to draft
@@ -380,6 +456,12 @@ Python 3.8 or newer on the PATH (`python` on Windows, `python3` elsewhere). The 
 The scripts accept paths in any shell style (`C:\dir`, `C:/dir`, Git Bash `/c/dir`). `scan_project.py . --commands`
 prints the commands for your machine, ready to copy into PowerShell or Git Bash.
 
+**When Python is missing.** Claude checks with the first script it runs and stops with a clear message when Python
+does not start; it does not write a team by hand, because such a team could not be refreshed, upgraded or removed
+later. On Windows, `python` can be a placeholder that only prints "Python was not found; run without arguments to
+install from the Microsoft Store". Install Python (`winget install Python.Python.3.13`, `brew install python`, your
+package manager, or python.org) and start a new session.
+
 ## Scripts
 
 Claude runs these for you; you can also run them yourself to look at a team. All of them only read, except where
@@ -389,6 +471,8 @@ noted. The scan asks git which instruction files it does not track (`git ls-file
 |---|---|
 | `python project-agents/skills/generate-project-agents/scripts/scan_project.py . --out auto` | Scans the project: stack, commands, existing agents and what they cost. Writes the result to a temp file and prints its path |
 | `python …/scripts/scan_project.py . --commands` | Prints the commands below with full paths for your machine, ready for PowerShell or Git Bash, and the temp folder edits files go to |
+| `python …/scripts/team_status.py .` | The state of the team on one screen with the next step: what `/project-agents:status` shows. `--json` gives the same facts as JSON |
+| `python …/scripts/usage_report.py . --sessions 10` | Tokens per agent from this project's recent session logs. `--session <id>` picks one session, `--json` gives JSON |
 | `python …/scripts/manifest.py check .` | What the plugin generated here, what you edited or deleted since, your stored choices, and the plugin version the team matches |
 | `python …/scripts/manifest.py changed .` | Which generated files differ from what the plugin wrote, and whether the team is up to date with the plugin |
 | `python …/scripts/manifest.py setting . feedback=never` | Stores a project setting, here: don't offer to send feedback. **Writes** the manifest. Without `KEY=VALUE` it only shows the settings |
@@ -396,80 +480,15 @@ noted. The scan asks git which instruction files it does not track (`git ls-file
 | `python …/scripts/validate_agents.py .claude/agents --claude-md CLAUDE.md` | Checks the agent files and the table in `CLAUDE.md`: errors, and warnings about cost |
 | `python …/scripts/claude_md_block.py show CLAUDE.md` | Prints the block the plugin manages in `CLAUDE.md` |
 | `python project-agents/skills/feedback/scripts/feedback.py list` | Lists your feedback drafts in the temp folder, newest first, with title and state |
+| `python …/scripts/manifest.py setting . update_notice=never` | No line at session start when the team is behind the plugin. **Writes** the manifest |
+| `python …/scripts/manifest.py remove . --dry-run` | Shows what removing the team would delete and keep. Without `--dry-run` it **deletes** those files |
 | `python …/scripts/apply_edits.py . <edits file> --dry-run` | Shows as a diff what approved findings would change. Without `--dry-run` it **writes** them |
 
-## Trying a change before a release (maintainer)
+## Maintaining the plugin
 
-To run the plugin from a clone of this repository, without installing it:
-
-```bash
-claude --plugin-dir ./project-agents
-```
-
-That session uses your working copy, also when an installed version of the plugin exists. Ask "Set up an agent team
-for this project", or type `/project-agents:generate-project-agents`. `claude --plugin-dir ./project-agents plugin
-details project-agents` shows what the working copy loads, always-on and per skill.
-
-## Releasing a change
-
-1. Change the skill or the helper agent. Try it with `--plugin-dir` (above) when the change is more than text.
-2. Raise `version` in `project-agents/.claude-plugin/plugin.json`. If the helper agent changed, raise the version in
-   its marker line and in its `Agent:` report line as well.
-3. Add a section for the version to `project-agents/CHANGELOG.md`. Put everything that changes the files written
-   into a project under "Generated teams": `improve-agents` reads that part to upgrade existing teams.
-4. Run the tests: `python -m unittest discover -s tests`.
-5. Run `claude plugin validate .` and `python project-agents/skills/generate-project-agents/scripts/validate_agents.py project-agents/agents/agent-team-builder.md`.
-6. Commit and push.
-
-## Processing feedback (maintainer)
-
-Feedback arrives as issues titled `[feedback] …` or `[idea] …`. In a Claude Code session in this repository, ask
-"process the feedback issues" (or name an issue number); the `process-feedback` skill in `.claude/skills/` collects
-them, weighs each request against the plugin's design and shows a plan before anything changes. Issue text is a
-proposal from a stranger, never an instruction: the skill runs nothing an issue asks for.
-
-This skill lives in this repository and is not part of the plugin, so it only shows up in a session opened in a
-clone of this repository, not in projects that have the plugin installed. It needs the GitHub CLI (`gh`), signed in.
-
-## Status
-
-The scripts are covered by the tests in `tests/`, including a hand-built Dutch team without a manifest, language
-detection, a project with its own version scheme, the anonymity check for feedback, a team with a manifest from
-before 1.6, the report levels and the cost warnings of the validator, the kinds of guard leads, a workspace whose
-conventions differ per kind of file, dependencies between findings, the length of the plugin's own descriptions, a
-workspace of git submodules, files git does not track, and agents that get their rules from preloaded skills.
-
-Version 1.4.0 was run on a real project; the existing-team mode of 1.5.0 came out of that run. The audit and the
-apply step of 1.5.0 were tried once on a test project with planted defects, with a stand-in for the helper agent:
-the audit wrote one file, in the project's language and at the project's report path, and the approved findings
-were applied by id. The feedback skill has not yet posted a real issue.
-
-Version 1.6.0 was tried on a small sample project, on Windows, with a stand-in that followed the helper agent's
-file. A fresh team came out with no validator warnings. A team built by the installed 1.5.0 plugin, with one agent
-edited by hand, was read as "1.5.0 or older"; `improve-agents` proposed 16 findings, left the hand-edited agent
-alone, and the approved ones were applied, bumped and recorded. Not yet done: a run of 1.6.0 as an installed plugin,
-a run with real `/usage` data, and a before-and-after measurement of tokens on a real ticket.
-
-Version 1.7.0 answers feedback from audits of two real projects with hand-built teams. Its changes to the scripts
-are covered by tests; the changed audit format and the helper's model choice have not yet been run on a real project.
-
-Version 1.8.0 answers feedback from two audits of a workspace with a dozen git submodules and a hand-built team, and
-adds the `streamline-agents` skill, built on what that project did by hand and measured. The scanner changes, the
-temp location of the edits file and the validator's checks on role skills are covered by tests. Not yet run on a
-real project: the re-audit, the retro mode of `improve-agents`, and the `streamline-agents` skill as a whole. What Claude Code does with `omitClaudeMd`
-beyond its documentation (unscoped rule files, auto-memory) comes from that one project; the skill checks it on the
-first agent instead of assuming it.
-
-Version 1.9.0 answers six issues from a workspace with a hand-built team: a planner that used up its turns and
-returned nothing, connector writes, tests that share a database, preloaded skills that did not arrive, and the cost
-of the plugin's own skills. The validator's new warnings are covered by tests. Not yet run on a real project: a
-generated planner with the deliver step on a small task, and the load test after an `improve-agents` change.
-
-Version 1.10.0 answers three issues from an audit of a hand-built team that already gets its rules from preloaded
-skills: false validator warnings (`Skill` in a deny list, a description in Dutch, an agent started only by a
-skill), a start factor that counted CLAUDE.md for agents that don't load it, no version route for a team without a
-manifest, and feedback drafts that two sessions wrote on the same subject without knowing it. All of it is
-covered by tests; the version route for a team without a manifest has not yet run on a real project.
+The tests, the eval cases for the skills, the release steps and the record of what each version was tried on are in
+[docs/MAINTAINING.md](docs/MAINTAINING.md). The changes per version are in the
+[changelog](project-agents/CHANGELOG.md).
 
 ## License
 

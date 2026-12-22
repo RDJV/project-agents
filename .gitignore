@@ -3,3 +3,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .claude/settings.local.json
+
+# results of `claude plugin eval`
+project-agents/evals/results/

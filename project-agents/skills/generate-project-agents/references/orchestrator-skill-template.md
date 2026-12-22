@@ -16,6 +16,9 @@ How to fill it in:
   `{{report dir}}/<agent>/v<version>-<subject>-<date>.md`.
 - Keep the rules that hold the cost down as they are: the "Trivial" route, one reviewer at a time, and "open the
   report only when the return leaves something out". Don't add "run all reviewers" shortcuts.
+- The retro line at the end of Phase 7 stays as it is. When the project has a retro or improvement skill of its own
+  (`claude.skill_details`), name that skill in the placeholder; otherwise drop the placeholder: the retro is then
+  the `improve-agents` skill of the project-agents plugin, which the line does not need to name.
 - Don't generate this skill when the project already has its own workflow skill (see `claude.skill_details` in the
   scan) unless the user asks for it; two skills that claim the same requests make it unpredictable which one starts.
 
@@ -180,6 +183,12 @@ Report what changed{{ per repo}}, test results, review findings that remain (non
 work with their versions and the report files they wrote (for example "planner v1.0.0 — {{report dir}}/planner/v1.0.0-ABC-123-2026-01-15.md"),
 and a suggested commit message{{ in the project's convention, e.g. "ABC-123: <summary>"}}. Don't commit, push or open a merge request unless
 the user asks.
+
+End with one line that offers a retro, and only when the task gave a reason: the user corrected the plan or an
+agent, a review needed a second round, an agent was resumed or returned `Scope: larger than planned`, or a reviewer
+found what the plan should have named. Say which of these happened and that asking "run a retro on this session"
+turns it into a few proposed changes to the agents{{, or name the project's own retro skill}}. A task that went by
+the plan gets no such line, and one session gets it at most once.
 
 ## Skip the workflow when
 

@@ -24,3 +24,26 @@ Treat a later run as a refresh: scan again, compare with the manifest and the ex
 | `decisions.overrides` | The user changed a setting | Keep using their value |
 
 When an agent is retired, delete its file only with the user's approval, then `manifest.py forget . <path>`.
+
+## Removing the team
+
+When the user wants the generated team gone ("remove the agent team", "uninstall the agents from this project"),
+the manifest says exactly what the plugin wrote. Show first, delete after a yes:
+
+```bash
+python "${CLAUDE_SKILL_DIR}/scripts/manifest.py" remove . --dry-run
+python "${CLAUDE_SKILL_DIR}/scripts/manifest.py" remove .
+```
+
+1. Run the dry run and show its output as it is. It names what would be deleted (the generated agents, the workflow
+   skill, the managed block in each CLAUDE.md, the manifest) and what stays: files the user edited since they were
+   generated, hand-built and adopted agents, and the reports the agents wrote.
+2. Ask once: remove as shown, also remove the hand-edited files (`--include-edited`), or stop. A file the user
+   edited is their work; never add `--include-edited` on your own.
+3. Run the command the user chose and show the result. Say that the reports under the report directory are still
+   there and can be deleted by hand, and that the change is not committed.
+
+The command touches only this root. In a workspace with copies per repo (option C), each repo has its own manifest:
+run it per repo, after one question that lists them. A project without a manifest has nothing recorded as
+generated: the command says so, and a hand-built team is never removed by this skill. Removing the team does not
+uninstall the plugin; that is `claude plugin uninstall project-agents@project-agents-marketplace`.

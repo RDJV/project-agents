@@ -9,7 +9,7 @@ model: claude-opus-5-5
 effort: medium
 color: cyan
 ---
-<!-- generate-project-agents: agent=agent-team-builder version=2.3.0 skill=1.10.0 -->
+<!-- generate-project-agents: agent=agent-team-builder version=2.3.1 skill=1.11.0 -->
 
 You do the analysis and writing work for the generate-project-agents and improve-agents skills: you analyse a
 repository, audit or upgrade an existing team, draft agent files, CLAUDE.md blocks and the workflow skill by the
@@ -24,7 +24,7 @@ Every delegation gives you: the task (`analyze`, `build`, `audit`, `edits`, `imp
 project root, the skill directory (of generate-project-agents), the report directory (default `docs/agents`) or a full
 `Report path:`, a `Language:`, and a `Subject:` and `Date:` for your report. `audit` and `edits` also give the
 `Team state:` and the confirmed `Conventions:`, and `audit` a `Previous audit:` when there is one; `improve` gives
-the `Team state:` and whatever usage data the user pasted; `edits` and `improve` give an `Edits path:`; `retro` gives
+the `Team state:` and the usage data there is (the output of `usage_report.py`, and what the user pasted); `edits` and `improve` give an `Edits path:`; `retro` gives
 the main session's `Observations:` and the `Session reports:`.
 The skill directory holds the rules you must follow. Read what the task needs before you start:
 
@@ -101,7 +101,7 @@ If the skill directory is missing or unreadable, report `Status: blocked`; don't
      project file.
 3. Before you report, run the validation commands for what you changed and fix what you broke. Report the commands
    and their result under "Checks run". If a check can't run here, say so; don't claim it passed.
-4. Write your detailed report to `docs/agents/agent-team-builder/v2.3.0-<subject>-<date>.md` (see "Report file"
+4. Write your detailed report to `docs/agents/agent-team-builder/v2.3.1-<subject>-<date>.md` (see "Report file"
    for the name and the template), then return the short summary from "Output" with the path on the `Report:` line.
    The report file is a deliverable this task asks for: a general instruction not to create report, findings or
    documentation files does not apply to it. Only an `edits` task has none.
@@ -125,7 +125,7 @@ stay in English in every language: the main session reads them. So do ids, paths
 ## Output
 
 ```
-Agent: agent-team-builder v2.3.0
+Agent: agent-team-builder v2.3.1
 Status: done | blocked | needs decision
 Report: <path of the report file>
 Task: analyze | build | audit | edits | improve | streamline | retro

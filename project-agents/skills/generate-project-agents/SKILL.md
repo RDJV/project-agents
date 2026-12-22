@@ -3,7 +3,7 @@ name: generate-project-agents
 description: >-
   Sets up a team of Claude Code subagents tailored to this project in .claude/agents/, wires it into CLAUDE.md
   and generates a workflow skill. Use when the user wants to create, set up, refresh or tune agents or an agent
-  team for a project, or to audit or adopt a team it already has.
+  team for a project, or to audit, adopt or remove a team it already has.
 ---
 
 # Generate project agents
@@ -12,9 +12,9 @@ Set up a small, well-scoped team of Claude Code subagents for the project in the
 
 The output lives in the project and is meant to be committed, so the whole team benefits.
 
-**When this skill applies.** The user wants to create, generate, set up, refresh or tune subagents or an "agent team" for a project, asks which agents a repo should have, wants CLAUDE.md to know about its agents, or wants an automatic plan-then-implement workflow with agents, even when they never say "subagent". It also applies to a team the project already has: to audit, review or adopt it. On a hand-built team the skill asks first and can run a read-only audit that writes only a report. Bringing a generated team up to a newer plugin version is the `improve-agents` skill's job.
+**When this skill applies.** The user wants to create, generate, set up, refresh or tune subagents or an "agent team" for a project, asks which agents a repo should have, wants CLAUDE.md to know about its agents, or wants an automatic plan-then-implement workflow with agents, even when they never say "subagent". It also applies to a team the project already has: to audit, review or adopt it. On a hand-built team the skill asks first and can run a read-only audit that writes only a report. Bringing a generated team up to a newer plugin version is the `improve-agents` skill's job. When the user wants the generated team gone, follow "Removing the team" in `references/re-running.md`; nothing else on this page applies then.
 
-**Language.** Reports and the project-specific text of agents are written in the project's language, which the scan detects from CLAUDE.md and the existing agents (`claude.conventions.language`). On `confidence: high` use it; otherwise ask the user once. A project that writes its agents in one language and CLAUDE.md in another is reported as such (`language.split`), and each text follows the file it lands in. The lines that scripts and the workflow read (return lines such as `Status:`, the fixed blocks, section headings of generated agents, ids, commands) stay in English in every language; `references/existing-team.md` has the rule and a translation table for report headings.
+**Language.** Reports and the project-specific text of agents are written in the project's language, which the scan detects from CLAUDE.md and the existing agents (`claude.conventions.language`). On `confidence: high` use it; otherwise ask the user once, together with the other questions: in the approval screen of step 5 for a new team, with the standard question of step 2 for an existing one. A project that writes its agents in one language and CLAUDE.md in another is reported as such (`language.split`), and each text follows the file it lands in. The lines that scripts and the workflow read (return lines such as `Status:`, the fixed blocks, section headings of generated agents, ids, commands) stay in English in every language; `references/existing-team.md` has the rule and a translation table for report headings.
 
 **A project that already has a team** is not a greenfield run. When agents exist that this skill did not write, step 2 stops and asks what the user wants before anything is proposed; see `references/existing-team.md`.
 
@@ -40,8 +40,12 @@ The scripts are in `${CLAUDE_SKILL_DIR}/scripts/` (Python 3.8+, standard library
 | `claude_md_block.py` | Insert, replace or check the managed block in a CLAUDE.md |
 | `validate_agents.py` | Validate the agent files and the generated workflow skill |
 | `apply_edits.py` | Apply the edits of an audit, an `improve-agents` run or a `streamline-agents` step, all or by finding id |
+| `team_status.py` | The state of the team on one screen with the next step; with `--hook`, the notice at session start. The `status` skill shows it |
+| `usage_report.py` | Tokens per agent from this project's recent session logs: starts, the size of a start, totals. Numbers and names only |
 
 The scripts accept paths in any shell style (`C:\dir`, `C:/dir`, Git Bash `/c/dir`), so a path never has to be rewritten for the shell at hand. `scan_project.py . --commands` prints the commands for this machine with absolute, quoted paths that work in PowerShell and in Git Bash, plus the chained form for each shell (`;` in PowerShell, `&&` in bash); the scan output carries the same under `commands`.
+
+**When Python is missing.** Every script needs Python 3.8 or newer, and nothing in this plugin works well without them: the manifest, the validation and the edits all go through scripts. So check before step 1, with the first command you run. Signs that Python did not start: "command not found", exit code 127 or 9009, or on Windows the line "Python was not found; run without arguments to install from the Microsoft Store" (that is a placeholder, not Python). Try the other names once: `python3`, `python`, and on Windows `py -3`. If one works, use it for the rest of the run. If none does, stop and tell the user in two lines what is missing and how to get it (`winget install Python.Python.3.13` on Windows, `brew install python` on macOS, the package manager on Linux, or python.org), and that a new terminal or session is needed afterwards. Don't do by hand what the scripts do: a team written without the manifest and the validator can't be refreshed, upgraded or removed later.
 
 ## The helper agent
 
@@ -156,7 +160,7 @@ Each repo's `CLAUDE.md` gets a managed block with that repo's facts (stack, comm
 
 **Paths in a workspace.** A session that starts in the workspace root is not inside any repo, so a bare `git diff` or `./mvnw test` fails there. Every agent prompt, the workflow skill and the root block must give commands in a form that works from the root: `git -C <repo> diff`, and `cd <repo> && <command>` for builds and tests. This applies to options A and B; in option C the session is already in the repo.
 
-To spare the user a second interruption, you may ask the location question together with the approval in step 5, as long as nothing is written before both are answered.
+Ask the location question in the approval screen of step 5, not here: the user then answers everything in one go, and nothing is written before that.
 
 ### 4. Build the proposal
 
@@ -179,11 +183,20 @@ For each agent decide:
 
 ### 5. Show the proposal, get approval, record decisions
 
-Present a compact table (name, purpose, model and effort, tools, report level, the evidence it was chosen on), then a short list of roles you considered and left out with the reason, then what will be written where. Include the report location. First look for the project's own convention (`claude.conventions.report_paths`, confirmed by reading the line it names): when CLAUDE.md or existing agents state a report path pattern, propose that pattern and store it with `manifest.py setting . "report_pattern=<pattern>"`, using `<agent>`, `<subject>`, `<date>` and optionally `<version>`. Without one, agents write their reports to `docs/agents/<agent>/` (in a workspace: relative to where sessions start). Ask whether the location suits and whether reports should be committed or ignored by git; if the user picks another directory, store it with `manifest.py setting . report_dir=<path>`, and if they want them ignored, add the directory to `.gitignore` after approval. For existing agent files show a unified diff. For CLAUDE.md, `claude_md_block.py diff <file> <block-file-or->` prints exactly what would change without writing anything.
+Present a compact table (name, purpose, model and effort, tools, report level, the evidence it was chosen on), then a short list of roles you considered and left out with the reason, then what will be written where. Include the report location. First look for the project's own convention (`claude.conventions.report_paths`, confirmed by reading the line it names): when CLAUDE.md or existing agents state a report path pattern, propose that pattern and store it with `manifest.py setting . "report_pattern=<pattern>"`, using `<agent>`, `<subject>`, `<date>` and optionally `<version>`. Without one, agents write their reports to `docs/agents/<agent>/` (in a workspace: relative to where sessions start). The reports question of the approval screen below settles the location and whether reports are committed; if the user picks another directory, store it with `manifest.py setting . report_dir=<path>`, and if they want them ignored, add the directory to `.gitignore` after approval. For existing agent files show a unified diff. For CLAUDE.md, `claude_md_block.py diff <file> <block-file-or->` prints exactly what would change without writing anything.
 
 When a CLAUDE.md has more than 200 lines (`claude.claude_md_lines` in the scan), say so in the proposal and name what could move into a skill: workflow steps, checklists, long command tables. It loads into the main session and into every agent. Change nothing outside the managed block unless the user asks. The generator does not restructure CLAUDE.md by itself; step 10 recommends the `streamline-agents` skill when the load per agent start is large.
 
-Ask for approval with `AskUserQuestion` when available. The user can approve all, drop agents, change a model, or rename. Don't write anything before this is answered.
+**One screen, one round of questions.** Everything the user has to decide comes after the proposal in a single `AskUserQuestion` call (it takes up to four questions); without that tool, as one numbered list in one message. State the default of each question in the proposal text, so approving a normal run is one answer per question and the first option each time:
+
+| Question | Options, the default first | Ask it when |
+|---|---|---|
+| The team | Approve as proposed · Change something (drop an agent, another model, a rename) · Stop, write nothing | Always |
+| Reports | `docs/agents/`, committed · `docs/agents/`, ignored by git · Another folder | The project has no report convention of its own; with one, state it in the proposal and don't ask |
+| Where the team lives | The option of step 3 that fits, then the others | Workspace mode only |
+| Language | The detected language · English | The scan's `confidence` is not `high` |
+
+Ask nothing the scan, the manifest or the user's request already answers, and no question whose answer changes nothing. Don't follow an accepted default with a second question about it. When the user chooses "Change something", apply what they say, show only the rows that changed, and ask the team question once more; the other answers stand. Don't write anything before the team question is answered with an approval.
 
 Record what the user changed, so the next run starts from their choices. Record a rejection even when the role wasn't in your proposal (the user is telling you not to bring it up later). An override must land in three places that have to agree: the agent file, the model column of the CLAUDE.md block, and the Team table of the workflow skill; the validator fails when they differ.
 
@@ -231,7 +244,7 @@ Record the agent files and the workflow skill you wrote in this run. `record` st
 
 ### 10. Report back
 
-Give a short summary: the agents with their versions and models, which files changed (for a refresh: old → new version per agent), where the team lives and what that means for how sessions must be started (workspace mode), and how the flow now works ("ask Claude to plan ABC-123 and the workflow skill starts the planner"). Suggest committing `.claude/` and the CLAUDE.md changes. Mention that `/agents` in Claude Code shows the team, that running this skill again refreshes it after the codebase changed, and that the `improve-agents` skill brings it up to date after the plugin was updated.
+Give a short summary: the agents with their versions and models, which files changed (for a refresh: old → new version per agent), where the team lives and what that means for how sessions must be started (workspace mode), and how the flow now works ("ask Claude to plan ABC-123 and the workflow skill starts the planner"). Suggest committing `.claude/` and the CLAUDE.md changes. Mention that `/agents` in Claude Code shows the team, that typing `/project-agents:status` shows where it stands and what to do next, that running this skill again refreshes it after the codebase changed, and that the `improve-agents` skill brings it up to date after the plugin was updated (a session start says so when a plugin update changed what a team gets).
 
 **Recommend the next step when the numbers call for it (one line).** Every agent you just wrote starts with the whole CLAUDE.md and the unscoped rule files. Scan once more after the build; when `claude.always_loaded.times_median_agent_prompt` is above 2 (it is `null` when every agent sets `omitClaudeMd`: then don't), or CLAUDE.md has more than 200 lines, say what an agent start loads in characters and recommend the `streamline-agents` skill (`/project-agents:streamline-agents`): it guides the user through giving each agent only the rules of its role, without the main session losing any. Don't start it yourself and don't recommend it below those numbers: there it adds skills to maintain and saves little.
 
@@ -247,7 +260,7 @@ Say what you would report in one sentence and ask whether to draft it, for examp
 ## Reference files
 
 - `references/existing-team.md`: team states, the standard question, the project's conventions, language, the audit (the audit-only recipe, constraints, checklist, report format), the re-audit and applying findings. Read in step 2 whenever agents already exist.
-- `references/re-running.md`: a later run on a team with a manifest: what each key of the manifest check means and how to honor it. Read in step 1 whenever the check found a manifest.
+- `references/re-running.md`: a later run on a team with a manifest: what each key of the manifest check means and how to honor it, and how to remove the team. Read in step 1 whenever the check found a manifest.
 - `references/agent-catalog.md`: roles, when to include them, default tools/model/effort. Read in step 4.
 - `references/agent-file-format.md`: agent file format, how to write descriptions and prompts, a full example. Read in steps 4 and 6.
 - `references/agent-contracts.md`: the fixed parts of every generated agent: version marker, sections, boundaries, the report file (location, name, template) and the return format per role. Read in step 6.

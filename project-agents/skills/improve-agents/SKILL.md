@@ -20,18 +20,18 @@ This is not the refresh that `generate-project-agents` does on a second run. Tha
 - Agents the plugin did not create (not in the manifest) are the user's: report findings, change them only when asked.
 - Never remove an agent, a tool or a trigger silently. Every change has a one-line reason.
 - A change to an agent bumps that agent's version and updates the manifest.
-- Do not guess usage numbers. Use what you can measure in files and what the user pastes.
+- Do not guess usage numbers. Use what you can measure in files, what `usage_report.py` counts in the session logs, and what the user pastes.
 - Write the proposal and the change record in the project's language (`settings.language` in the manifest check). The fixed lines of generated agents stay in English, as `references/agent-contracts.md` of `generate-project-agents` says.
 
 ## Scripts, references and the helper
 
 This skill has no scripts of its own. It uses the scripts and references of the `generate-project-agents` skill in the same plugin:
 
-- Scripts: `${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/` (Python 3.8+, standard library only; `python` on Windows, `python3` elsewhere). If that variable shows up unexpanded, use the folder `generate-project-agents/scripts` next to the folder this SKILL.md was loaded from. Below, `<scripts>` stands for that folder.
+- Scripts: `${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/` (Python 3.8+, standard library only; `python` on Windows, `python3` elsewhere). If that variable shows up unexpanded, use the folder `generate-project-agents/scripts` next to the folder this SKILL.md was loaded from. Below, `<scripts>` stands for that folder. If Python does not start, follow "When Python is missing" in the `generate-project-agents` skill and stop there.
 - Templates: `agent-catalog.md`, `agent-file-format.md`, `agent-contracts.md`, `claude-md-block.md` and `orchestrator-skill-template.md` in `${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/references/`.
 - Changelog: `${CLAUDE_PLUGIN_ROOT}/CHANGELOG.md`; `manifest.py changed` prints its path.
 
-Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task to the plugin's helper, `project-agents:agent-team-builder` (pinned to `claude-opus-5-5` at medium effort). Give it the project root, the skill directory of `generate-project-agents`, the report directory or `Report path:`, the `Language:`, a `Subject:` (project name plus `improve`) and `Date:`, the `Team state:`, and the usage data from step 1.5. Also give it an `Edits path:` in the plugin's temp folder (`commands.edits_dir` in the scan, also printed by `scan_project.py . --commands`; name the file `<project slug>-improve-<date>.edits.json`): an edits file is working material and never lands in the project. It returns the findings and writes that edits file; it changes no project file. You, the main session, keep everything that involves the user: the usage question, the proposal, the approval and step 5. If the helper can't be started, do steps 1 to 3 yourself. When the user asked for a cheaper model for this run, or the manifest check has `settings.helper_model`, pass it as the `model` of the delegation; "The helper's model" in the `generate-project-agents` skill has the rule and what it trades.
+Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task to the plugin's helper, `project-agents:agent-team-builder` (pinned to `claude-opus-5-5` at medium effort). Give it the project root, the skill directory of `generate-project-agents`, the report directory or `Report path:`, the `Language:`, a `Subject:` (project name plus `improve`) and `Date:`, the `Team state:`, and the usage data from steps 1.5 and 1.6. Also give it an `Edits path:` in the plugin's temp folder (`commands.edits_dir` in the scan, also printed by `scan_project.py . --commands`; name the file `<project slug>-improve-<date>.edits.json`): an edits file is working material and never lands in the project. It returns the findings and writes that edits file; it changes no project file. You, the main session, keep everything that involves the user: the usage report and the usage question, the proposal, the approval and step 5. If the helper can't be started, do steps 1 to 3 yourself. When the user asked for a cheaper model for this run, or the manifest check has `settings.helper_model`, pass it as the `model` of the delegation; "The helper's model" in the `generate-project-agents` skill has the rule and what it trades.
 
 ## Step 1: Collect
 
@@ -58,10 +58,16 @@ Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task t
 2. For each agent record: name, version, `model`, `effort`, `tools` / `disallowedTools`, `skills`, `maxTurns`, description length (characters), system prompt length (lines), and its trigger wording. The scan has these per agent under `claude.agent_details` (`version`, `model`, `effort`, `tools`, `disallowed_tools`, `skills`, `omit_claude_md`, `max_turns`, `description_chars`, `prompt_lines`, `start_chars`); read the description itself in the agent file.
 3. Measure each CLAUDE.md in lines, and the size of the plugin's managed block inside it (`claude.claude_md_lines`, `claude.managed_block_lines`). Take from `claude.always_loaded` what loads into every subagent start: CLAUDE.md, the rule files without `paths` and their imports, in characters, how many agents load it (`agents_loading`: an agent with `omitClaudeMd` does not), and how many times their median prompt that is. `start_chars` per agent says what that agent loads at start besides its own prompt, and `claude.descriptions` what every main session loads for descriptions.
 4. Count report files under `<report dir>/<agent>/` and their typical length (`claude.reports`: count and median lines per agent of the team; an agent that has written no report is not listed). `<report dir>` is `settings.report_dir`, `docs/agents` by default; a project with a `settings.report_pattern` keeps its reports where that pattern says.
-5. Ask the user once for real usage, and continue without it if they skip:
-   - the attribution and recommendation rows from `/usage`, last 7 days (press `w` in `/usage`; the rows exist on subscription plans, so a user on API billing has none)
-   - the output of `/context` in a fresh session
+5. Measure real usage before you ask for any. The session logs on this machine hold the token counts per agent, and this reads only numbers and names from them, never a prompt or an answer:
+
+   ```bash
+   python "<scripts>/usage_report.py" . --sessions 10
+   ```
+
+   It gives per agent the number of starts, the size of one start in tokens (`Start size`: what the agent loads before it does anything, the measured counterpart of the scan's `start_chars`), the totals per kind of token, and a share weighted by the usual price ratios. Pass the output to the helper as usage data. Say once what it is: counts from logs whose format is internal to Claude Code, not a bill. When it finds no logs (another machine, sessions started in another folder) or names a log it could not read, say so and fall back to asking.
+6. Ask the user once for what the logs can't show, and continue without it if they skip:
    - which agents they feel run too often or return too much
+   - only when step 5 gave no numbers: the attribution and recommendation rows from `/usage`, last 7 days (press `w` in `/usage`; the rows exist on subscription plans, so a user on API billing has none), and the output of `/context` in a fresh session
 
 ## Step 2: Compare with the current plugin version
 
@@ -160,7 +166,7 @@ Then the unified diff per file. The helper wrote an edits file in the temp folde
 python "<scripts>/apply_edits.py" . <edits file> --dry-run
 ```
 
-Findings on files that are the user's (hand-edited, not in the manifest, an override) are in the table without an edit, marked as "your choice". Some findings belong together, because the CLAUDE.md block and the workflow skill restate an agent's trigger: say which ids go as a group, and don't apply a row of the block without its agent's finding. If the user pasted `/usage` data, tie the top findings to the rows they explain. Say per agent which version step the approved changes cause (old → new). End with the two or three changes you would apply first.
+Findings on files that are the user's (hand-edited, not in the manifest, an override) are in the table without an edit, marked as "your choice". Some findings belong together, because the CLAUDE.md block and the workflow skill restate an agent's trigger: say which ids go as a group, and don't apply a row of the block without its agent's finding. If there is usage data (the usage report, or pasted `/usage` rows), tie the top findings to the rows they explain: an agent with many starts to its trigger, a large `Start size` to what it loads. Say per agent which version step the approved changes cause (old → new). End with the two or three changes you would apply first.
 
 Ask which numbers to apply: all, a selection, or none.
 
@@ -204,7 +210,7 @@ Ask which numbers to apply: all, a selection, or none.
 
 ## Step 6: Tell the user how to measure
 
-- Run one comparable ticket before and after, and compare the session totals and the subagent share in `/usage`.
+- Run one comparable ticket before and after, and compare the two sessions per agent: `python "<scripts>/usage_report.py" . --session <id before>` and the same for the session after (the report lists the session ids it counted). `Start size` shows what a change to the instruction load did, `Starts` what a change to a trigger did. `/usage` gives the session totals and the subagent share.
 - Change one group of things at a time (models, then triggers, then reports) so the effect is attributable.
 - If a cheaper model misses findings, move that single agent one tier up rather than reverting everything.
 - Session habits the agents cannot fix: `/clear` between unrelated tickets, disable unused MCP servers, plan mode for complex work.

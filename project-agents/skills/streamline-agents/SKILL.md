@@ -41,7 +41,7 @@ It works on a team this plugin generated and on a hand-built one. It is a guided
 
 ## Scripts and the helper
 
-This skill has no scripts of its own. It uses those of `generate-project-agents`: `${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/` (Python 3.8+, standard library only; `python` on Windows, `python3` elsewhere). If that variable shows up unexpanded, use the folder `generate-project-agents/scripts` next to the folder this SKILL.md was loaded from. Below, `<scripts>` stands for that folder.
+This skill has no scripts of its own. It uses those of `generate-project-agents`: `${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/` (Python 3.8+, standard library only; `python` on Windows, `python3` elsewhere). If that variable shows up unexpanded, use the folder `generate-project-agents/scripts` next to the folder this SKILL.md was loaded from. Below, `<scripts>` stands for that folder. If Python does not start, follow "When Python is missing" in the `generate-project-agents` skill and stop there.
 
 The reading and sorting of step 2 and the edits files of steps 3 to 5 are work for the plugin's helper, `project-agents:agent-team-builder`: a `streamline` task for the plan and an `edits` task per approved step. Give it the project root, the skill directory of `generate-project-agents`, the report directory or `Report path:`, the `Language:`, a `Subject:` and `Date:`, the `Team state:` and the path of the scan file. You, the main session, keep everything that involves the user. If the helper can't be started, do the work yourself. A cheaper model for the helper follows "The helper's model" in the `generate-project-agents` skill.
 
@@ -182,6 +182,6 @@ Scan once more and give the numbers next to those of step 1: per role what an ag
 - a new agent gets `omitClaudeMd: true` and its rule skills from the start;
 - how to undo it: remove the two frontmatter fields (and restore the first step of a generated agent). The rule skills and the imports can stay; they change nothing for an agent that loads CLAUDE.md;
 - suggest committing, and starting a new session before the next task;
-- to see the effect in tokens: run one comparable task before and after and compare the subagent share in `/usage`.
+- to see the effect in tokens: run one comparable task before and after, then `python "<scripts>/usage_report.py" . --session <id>` for each of the two sessions. `Start size` per agent is what one start loads, measured; `/usage` gives the subagent share of the whole.
 
 Offer once, in one line, to draft feedback for the plugin's maintainer when a step did not go by the book, most of all when step 4 showed something this skill's table of facts does not say. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed); don't offer when `settings.feedback` is `never`.

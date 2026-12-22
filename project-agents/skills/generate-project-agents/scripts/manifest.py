@@ -17,6 +17,11 @@ Usage:
     python manifest.py decide ROOT clear NAME             # drop the decisions for NAME
     python manifest.py bump ROOT PATH [patch|minor|major] # raise a generated agent's version (default: patch)
     python manifest.py setting ROOT [KEY=VALUE ...]       # show or store project settings; KEY= removes one
+    python manifest.py remove ROOT [--dry-run] [--include-edited]   # take the generated team out of the
+                                                          #   project: the files this skill wrote and its
+                                                          #   CLAUDE.md blocks. Hand-edited files stay unless
+                                                          #   --include-edited; adopted files, hand-built
+                                                          #   agents and report files always stay
     python manifest.py version                            # print the skill version
 
 Settings: report_dir (default docs/agents), report_pattern (a full path pattern with <agent>, <subject>,
@@ -24,7 +29,8 @@ Settings: report_dir (default docs/agents), report_pattern (a full path pattern 
 versioning (semver | project), team_mode (generated | adopted | alongside), changelog (the project's own),
 feedback (ask | never: whether a run may offer to send feedback to the plugin's maintainer),
 helper_model (opus | sonnet | haiku | fable: the model the skill passes when it delegates an audit, edits
-or improve task to the helper; without it the helper runs on its own model).
+or improve task to the helper; without it the helper runs on its own model),
+update_notice (on | never: whether a session start may say that the team is older than the plugin).
 
 The manifest lives at ROOT/.claude/generate-project-agents.json and is meant to be committed. It keeps
 team_version: the plugin version the team was generated with or last upgraded to. The first record of a
@@ -44,11 +50,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _paths import norm_path, norm_text, utf8_stdio  # noqa: E402
-from claude_md_block import BEGIN, END, problems as block_problems, read as read_md  # noqa: E402
+from claude_md_block import BEGIN, END, problems as block_problems, read as read_md, without_block  # noqa: E402
 
 MANIFEST = Path(".claude") / "generate-project-agents.json"
 VERSION = 5
-SKILL_VERSION = "1.10.0"   # fallback; the plugin manifest is the source of truth
+SKILL_VERSION = "1.11.0"   # fallback; the plugin manifest is the source of truth
 CHANGELOG = Path(__file__).resolve().parents[3] / "CHANGELOG.md"
 
 
@@ -83,6 +89,7 @@ SETTING_VALUES = {
     "feedback": {"ask", "never"},   # never: don't offer to send feedback to the plugin's maintainer
     # a model alias for the helper's read-and-report tasks; a delegation takes an alias, not a full model id
     "helper_model": {"opus", "sonnet", "haiku", "fable"},
+    "update_notice": {"on", "never"},   # never: no line at session start when the team is older than the plugin
 }
 DEFAULT_REPORT_DIR = "docs/agents"
 
@@ -495,11 +502,119 @@ def setting(root: Path, args: list[str]) -> int:
     return 0
 
 
+def _prune(root: Path, folder: Path) -> list[str]:
+    """Delete folder and its parents up to .claude when they are empty; returns what was deleted."""
+    gone = []
+    stop = (root / ".claude").resolve().parent
+    folder = folder.resolve()
+    while folder != stop and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+        gone.append(folder.relative_to(root.resolve()).as_posix() + "/")
+        folder = folder.parent
+    return gone
+
+
+def remove(root: Path, args: list[str]) -> int:
+    """Take the generated team out of the project. Deletes only what this skill wrote and the user did not
+    change since; everything else is named and left where it is."""
+    unknown = [a for a in args if a not in ("--dry-run", "--include-edited")]
+    if unknown:
+        print(f"error: unknown option {unknown[0]} (known: --dry-run, --include-edited)")
+        return 2
+    dry, include_edited = "--dry-run" in args, "--include-edited" in args
+    if not (root / MANIFEST).exists():
+        marked = [r for r in agents_on_disk(root) if agent_version(root / r)]
+        print(f"Nothing to remove: there is no {MANIFEST.as_posix()} here, so nothing is recorded as generated.")
+        if marked:
+            print("These agents carry the generator's marker but are not recorded; delete them by hand if you "
+                  "want them gone:\n  " + "\n  ".join(marked))
+        return 1
+    data = load(root)
+    delete, keep, gone = [], [], []
+    for path, digest in sorted(data["files"].items()):
+        p = root / path
+        if not p.exists():
+            gone.append(path)
+        elif file_hash(p) == digest or include_edited:
+            delete.append(path)
+        else:
+            keep.append(path)
+    blocks, block_errors = [], []
+    for path in sorted(set(data["blocks"]) | {"CLAUDE.md"}):
+        p = root / path
+        if not p.is_file():
+            continue
+        text, _ = read_md(p)
+        if BEGIN not in text:
+            continue
+        if block_problems(text):
+            block_errors.append(f"{path}: {'; '.join(block_problems(text))}")
+        else:
+            blocks.append(path)
+    unrecorded = [r for r in agents_on_disk(root) if r not in data["files"] and agent_version(root / r)]
+    hand_built = [r for r in agents_on_disk(root) if r not in data["files"] and not agent_version(root / r)]
+    keep_manifest = bool(keep or data["adopted"])
+    report_dir = data["settings"].get("report_dir", DEFAULT_REPORT_DIR)
+
+    verb = "Would delete" if dry else "Deleted"
+    pruned: list[str] = []
+    if not dry:
+        for path in delete:
+            (root / path).unlink()
+            pruned += _prune(root, (root / path).parent)
+        for path in blocks:
+            p = root / path
+            text, newline = read_md(p)
+            new = without_block(text)
+            if new:
+                p.write_bytes(new.replace("\n", newline).encode("utf-8"))
+            else:
+                p.unlink()
+        for path in delete + gone:
+            data["files"].pop(path, None)
+            data["versions"].pop(path, None)
+        for path in blocks:
+            data["blocks"].pop(path, None)
+        if keep_manifest:
+            if not data["files"]:
+                data.pop("team_version", None)
+                data.pop("team_version_source", None)
+            save(root, data)
+        else:
+            (root / MANIFEST).unlink()
+            pruned += _prune(root, (root / MANIFEST).parent)
+
+    for path in delete:
+        print(f"{verb}: {path}")
+    for path in blocks:
+        print(f"{'Would remove' if dry else 'Removed'} the managed block: {path}")
+    for path in pruned:
+        print(f"Deleted the empty folder: {path}")
+    for path in keep:
+        print(f"Kept, edited by hand since it was generated: {path}   (--include-edited deletes it too)")
+    for path in unrecorded:
+        print(f"Kept, generated but not recorded: {path}   (delete it by hand)")
+    for path in sorted(set(hand_built) | {a for a in data["adopted"] if (root / a).exists()}):
+        print(f"Kept, yours: {path}")
+    for line in block_errors:
+        print(f"Kept, the block can't be removed safely: {line}")
+    if (root / report_dir).is_dir():
+        print(f"Kept, the reports the agents wrote: {report_dir}/")
+    if keep_manifest:
+        why = "it still tracks the files that were kept" if keep else "it still registers your own team"
+        print(f"{'Would keep' if dry else 'Kept'} {MANIFEST.as_posix()}: {why}")
+    else:
+        print(f"{verb}: {MANIFEST.as_posix()} (your stored choices go with it)")
+    if dry:
+        print("Dry run: nothing was changed.")
+    return 1 if block_errors else 0
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["version"]:
         print(SKILL_VERSION)
         return 0
-    commands = ("record", "check", "changed", "upgraded", "adopt", "forget", "decide", "bump", "setting")
+    commands = ("record", "check", "changed", "upgraded", "adopt", "forget", "decide", "bump", "setting", "remove")
     if len(argv) < 2 or argv[0] not in commands:
         print(__doc__)
         return 2
@@ -520,6 +635,8 @@ def main(argv: list[str]) -> int:
         return bump(root, argv[2:])
     if cmd == "setting":
         return setting(root, argv[2:])
+    if cmd == "remove":
+        return remove(root, argv[2:])
     return check(root)
 
 

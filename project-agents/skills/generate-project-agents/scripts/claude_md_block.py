@@ -5,11 +5,14 @@ Usage:
     python claude_md_block.py apply CLAUDE_MD BLOCK_FILE    # BLOCK_FILE "-" reads the block from stdin
     python claude_md_block.py diff  CLAUDE_MD BLOCK_FILE    # unified diff of what apply would change; writes nothing
     python claude_md_block.py show  CLAUDE_MD               # print the current block
+    python claude_md_block.py remove CLAUDE_MD [--dry-run]  # take the block out; the rest of the file stays
     python claude_md_block.py check CLAUDE_MD [CLAUDE_MD ...]
 
 apply: replaces the text between the markers; appends the block when there are no markers; creates the
 file when it doesn't exist. The block may be given with or without the marker lines. Line endings of an
 existing file are kept. Refuses to act when the file has more than one block or unbalanced markers.
+remove: deletes the block and nothing else. A file that held only the block is deleted, because apply
+created it.
 Standard library only.
 """
 from __future__ import annotations
@@ -87,6 +90,44 @@ def apply(target: Path, block_src: str, dry_run: bool = False) -> int:
     return 0
 
 
+def without_block(text: str):
+    """The text with the managed block taken out, or None when there is no block. The user's text on both
+    sides stays as it is; one blank line separates the two parts."""
+    if BEGIN not in text or END not in text:
+        return None
+    before = text[:text.index(BEGIN)].rstrip("\n")
+    after = text[text.index(END) + len(END):].strip("\n")
+    parts = [part for part in (before, after) if part.strip()]
+    return "\n\n".join(parts) + "\n" if parts else ""
+
+
+def remove(target: Path, dry_run: bool = False) -> int:
+    if not target.exists():
+        print(f"not found: {target}")
+        return 0
+    text, newline = read(target)
+    issues = problems(text)
+    if issues:
+        print(f"ERROR {target}: {'; '.join(issues)}. Fix by hand or ask the user which block to keep.")
+        return 1
+    new = without_block(text)
+    if new is None:
+        print(f"no managed block: {target}")
+        return 0
+    if dry_run:
+        diff = difflib.unified_diff(text.splitlines(), new.splitlines(), f"{target} (current)",
+                                    f"{target} (block removed)", lineterm="")
+        print("\n".join(diff))
+        return 0
+    if new:
+        target.write_bytes(new.replace("\n", newline).encode("utf-8"))
+        print(f"block removed: {target}")
+    else:
+        target.unlink()
+        print(f"deleted: {target} (it held only the managed block)")
+    return 0
+
+
 def show(target: Path) -> int:
     if not target.exists():
         print(f"{target}: file not found", file=sys.stderr)
@@ -125,6 +166,8 @@ def main(argv: list[str]) -> int:
         return apply(norm_path(argv[1]), argv[2], dry_run=True)
     if len(argv) == 2 and argv[0] == "show":
         return show(norm_path(argv[1]))
+    if len(argv) >= 2 and argv[0] == "remove":
+        return remove(norm_path(argv[1]), dry_run="--dry-run" in argv[2:])
     if len(argv) >= 2 and argv[0] == "check":
         return check(argv[1:])
     print(__doc__)

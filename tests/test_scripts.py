@@ -1394,14 +1394,17 @@ class PluginFiles(unittest.TestCase):
         """They load into every session of every project where the plugin is enabled."""
         from validate_agents import parse_frontmatter
         files = [PLUGIN / "skills" / name / "SKILL.md" for name in ("generate-project-agents", "improve-agents",
-                                                                    "streamline-agents", "feedback")]
+                                                                    "streamline-agents", "feedback", "status")]
         self.assertEqual(sorted(f.parent.name for f in files), sorted(p.name for p in (PLUGIN / "skills").iterdir()))
         files.append(PLUGIN / "agents" / "agent-team-builder.md")
-        lengths = {f.parent.name + "/" + f.name: len(parse_frontmatter(f.read_text(encoding="utf-8"))[0]["description"])
-                   for f in files}
-        for name, length in lengths.items():
-            self.assertLessEqual(length, 300, name)
-        self.assertLessEqual(sum(lengths.values()), 1450, lengths)
+        heads = {f.parent.name + "/" + f.name: parse_frontmatter(f.read_text(encoding="utf-8"))[0] for f in files}
+        for name, head in heads.items():
+            self.assertLessEqual(len(head["description"]), 300, name)
+        # a typed-only skill keeps its description out of every session; the others are what a session pays
+        loaded = {name: len(head["description"]) for name, head in heads.items()
+                  if str(head.get("disable-model-invocation") or "").lower() != "true"}
+        self.assertEqual(sorted(set(heads) - set(loaded)), ["feedback/SKILL.md", "status/SKILL.md"])
+        self.assertLessEqual(sum(loaded.values()), 1150, loaded)
 
     def test_audit_reference_and_helper_agree_on_the_checklist_and_the_edits_file(self):
         reference = (SCRIPTS.parent / "references" / "existing-team.md").read_text(encoding="utf-8")
@@ -1439,7 +1442,8 @@ class PluginFiles(unittest.TestCase):
         import re
         skill = (PLUGIN / "skills" / "streamline-agents" / "SKILL.md").read_text(encoding="utf-8")
         scripts = set(re.findall(r'<scripts>/(\w+\.py)', skill))
-        self.assertEqual(scripts, {"scan_project.py", "manifest.py", "validate_agents.py", "apply_edits.py"})
+        self.assertEqual(scripts, {"scan_project.py", "manifest.py", "validate_agents.py", "apply_edits.py",
+                                   "usage_report.py"})
         usage = run("manifest.py").stdout
         for command in set(re.findall(r'manifest\.py" (\w+)', skill)):
             self.assertIn(f"manifest.py {command} ", usage, command)
@@ -1548,7 +1552,7 @@ class PluginFiles(unittest.TestCase):
         import re
         scripts = set(re.findall(r'<scripts>/(\w+\.py)', skill))
         self.assertEqual(scripts, {"scan_project.py", "manifest.py", "validate_agents.py", "apply_edits.py",
-                                   "claude_md_block.py"})
+                                   "claude_md_block.py", "usage_report.py"})
         for script in scripts:
             self.assertTrue((SCRIPTS / script).is_file(), script)
         usage = run("manifest.py").stdout
@@ -1739,3 +1743,438 @@ class HandBuiltTeam(TempProject):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemoveTeam(TempProject):
+    """`manifest.py remove` takes out what the plugin wrote and names everything it leaves."""
+
+    def setUp(self):
+        super().setUp()
+        self.team = fixtures.generated_team(self.root)
+        fixtures.write(self.root, ".claude/agents/mine.md", "---\nname: mine\ndescription: My own agent.\n---\nHi.\n")
+        fixtures.write(self.root, "docs/agents/code-reviewer/v1.0.0-shop-2026-12-01.md", "# Report\n")
+        result = run("manifest.py", "record", self.root, ".claude/agents/code-reviewer.md", self.team["skill"],
+                     "CLAUDE.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_dry_run_changes_nothing_and_names_every_file(self):
+        before = tree(self.root)
+        result = run("manifest.py", "remove", self.root, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(tree(self.root), before)
+        for needle in ("Would delete: .claude/agents/code-reviewer.md",
+                       "Would delete: .claude/skills/shop-workflow/SKILL.md",
+                       "Would remove the managed block: CLAUDE.md", "Kept, yours: .claude/agents/mine.md",
+                       "Kept, the reports the agents wrote: docs/agents/", "Dry run: nothing was changed."):
+            self.assertIn(needle, result.stdout)
+
+    def test_remove_deletes_generated_files_and_leaves_the_rest(self):
+        result = run("manifest.py", "remove", self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(sorted(tree(self.root)), [".claude/agents/mine.md", "CLAUDE.md",
+                                                   "docs/agents/code-reviewer/v1.0.0-shop-2026-12-01.md"])
+        self.assertEqual(self.team["claude_md"].read_text(encoding="utf-8"), "# Shop\n\nA web shop.\n")
+        self.assertFalse((self.root / ".claude" / "skills").exists(), "empty folders go too")
+        self.assertEqual(manifest_check(self.root)["team_state"], "unmanaged")
+        again = run("manifest.py", "remove", self.root)
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("Nothing to remove", again.stdout)
+
+    def test_a_hand_edited_file_stays_unless_asked_and_keeps_the_manifest(self):
+        agent = self.team["agent"]
+        agent.write_text(agent.read_text(encoding="utf-8").replace("built with Vite", "built with Vite 6"),
+                         encoding="utf-8")
+        result = run("manifest.py", "remove", self.root)
+        self.assertIn("Kept, edited by hand since it was generated: .claude/agents/code-reviewer.md", result.stdout)
+        self.assertTrue(agent.exists())
+        check = manifest_check(self.root)
+        self.assertEqual(check["edited_by_user"], [".claude/agents/code-reviewer.md"])
+        self.assertEqual(check["blocks"], {})
+        result = run("manifest.py", "remove", self.root, "--include-edited")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(agent.exists())
+        self.assertFalse((self.root / ".claude" / "generate-project-agents.json").exists())
+
+    def test_the_users_text_around_the_block_survives_with_its_line_endings(self):
+        md = self.team["claude_md"]
+        md.write_bytes((md.read_text(encoding="utf-8") + "\n## Rules\n\nAlways test.\n").replace("\n", "\r\n")
+                       .encode("utf-8"))
+        result = run("claude_md_block.py", "remove", md, "--dry-run")
+        self.assertIn("-## Agent team", result.stdout)
+        self.assertIn("generate-project-agents", md.read_text(encoding="utf-8"))
+        self.assertEqual(run("claude_md_block.py", "remove", md).returncode, 0)
+        self.assertEqual(md.read_bytes(), b"# Shop\r\n\r\nA web shop.\r\n\r\n## Rules\r\n\r\nAlways test.\r\n")
+        self.assertIn("no managed block", run("claude_md_block.py", "remove", md).stdout)
+
+    def test_a_claude_md_that_held_only_the_block_is_deleted(self):
+        md = fixtures.write(self.root, "api/CLAUDE.md", fixtures.BLOCK + "\n")
+        self.assertEqual(run("manifest.py", "record", self.root, "api/CLAUDE.md").returncode, 0)
+        result = run("manifest.py", "remove", self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(md.exists())
+
+    def test_an_adopted_team_is_never_touched(self):
+        root = self.root / "other"
+        fixtures.dutch_team(root)
+        self.assertEqual(run("manifest.py", "adopt", root).returncode, 0)
+        before = tree(root)
+        result = run("manifest.py", "remove", root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("it still registers your own team", result.stdout)
+        after = tree(root)
+        after.pop(".claude/generate-project-agents.json"), before.pop(".claude/generate-project-agents.json")
+        self.assertEqual(after, before)
+
+    def test_unknown_option_is_refused(self):
+        self.assertEqual(run("manifest.py", "remove", self.root, "--force").returncode, 2)
+        self.assertTrue(self.team["agent"].exists())
+
+
+def run_with(script: str, *args, stdin: str = "", env: dict | None = None) -> subprocess.CompletedProcess:
+    import os
+    return subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True,
+                          encoding="utf-8", input=stdin, env=dict(os.environ, **(env or {})))
+
+
+class TeamStatus(TempProject):
+    """One screen for the user, and one line at session start only when there is something to do."""
+
+    def setUp(self):
+        super().setUp()
+        self.team = fixtures.generated_team(self.root)
+        fixtures.write(self.root, ".claude/agents/mine.md",
+                       "---\nname: mine\ndescription: My own agent.\nmodel: sonnet\n---\nHi.\n")
+        result = run("manifest.py", "record", self.root, ".claude/agents/code-reviewer.md", self.team["skill"],
+                     "CLAUDE.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.manifest = self.root / ".claude" / "generate-project-agents.json"
+
+    def set_team_version(self, version: str, **extra):
+        data = json.loads(self.manifest.read_text(encoding="utf-8"))
+        data.update({"team_version": version, **extra})
+        self.manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    def status(self, *args) -> dict:
+        result = run("team_status.py", self.root, "--json", *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def hook(self, cwd: Path | None = None, stdin: str | None = None) -> str:
+        payload = json.dumps({"cwd": str(cwd or self.root), "source": "startup"}) if stdin is None else stdin
+        result = run_with("team_status.py", "--hook", stdin=payload)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+        return result.stdout.strip()
+
+    def test_status_writes_nothing_and_shows_whose_each_agent_is(self):
+        before = tree(self.root)
+        facts = self.status()
+        text = run("team_status.py", self.root).stdout
+        self.assertEqual(tree(self.root), before)
+        self.assertEqual(facts["team_state"], "mixed")
+        self.assertEqual({a["name"]: a["state"] for a in facts["agents"]},
+                         {"code-reviewer": "unchanged", "mine": "yours"})
+        self.assertTrue(facts["version"]["up_to_date"])
+        self.assertEqual(facts["blocks"], {"CLAUDE.md": "unchanged"})
+        self.assertIn("Nothing to do.", facts["next_steps"][0])
+        for needle in ("State:    mixed", "code-reviewer  v1.0.0", "haiku/medium", "Next:"):
+            self.assertIn(needle, text)
+
+    def test_an_edit_a_deletion_and_stored_choices_show_up(self):
+        agent = self.team["agent"]
+        agent.write_text(agent.read_text(encoding="utf-8").replace("built with Vite", "built with Vite 6"),
+                         encoding="utf-8")
+        self.team["skill"].unlink()
+        run("manifest.py", "decide", self.root, "reject", "docs-writer", "docs live elsewhere")
+        run("manifest.py", "setting", self.root, "helper_model=sonnet")
+        facts = self.status()
+        self.assertEqual(facts["agents"][0]["state"], "edited by you")
+        self.assertEqual(facts["missing"], [".claude/skills/shop-workflow/SKILL.md"])
+        self.assertTrue(any("is gone" in step for step in facts["next_steps"]))
+        text = run("team_status.py", self.root).stdout
+        self.assertIn("helper_model=sonnet", text)
+        self.assertIn("no docs-writer (docs live elsewhere)", text)
+
+    def test_only_versions_that_change_a_team_count_as_behind(self):
+        import team_status
+        changing = team_status.team_change_versions()
+        self.assertIn("1.9.0", changing)
+        self.assertIn("1.6.0", changing)
+        for quiet in ("1.10.0", "1.8.0", "1.7.0"):
+            self.assertNotIn(quiet, changing)
+        self.set_team_version("1.9.0")
+        facts = self.status()
+        self.assertEqual([v for v in facts["version"]["behind"] if team_status.as_tuple(v) <= (1, 10, 0)], [])
+        self.set_team_version("1.5.0")
+        behind = self.status()["version"]["behind"]
+        self.assertEqual(behind[:2], ["1.6.0", "1.9.0"])
+        self.assertTrue(any("improve-agents" in step for step in self.status()["next_steps"]))
+
+    def test_the_changelog_says_for_every_version_whether_teams_change(self):
+        """The session-start notice trusts this: list items mean a change, a sentence means none."""
+        import re
+        changelog = (PLUGIN / "CHANGELOG.md").read_text(encoding="utf-8")
+        for m in re.finditer(r"^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^## \d|\Z)", changelog, flags=re.M | re.S):
+            if "### Generated teams" not in m.group(2):
+                continue
+            body = m.group(2).split("### Generated teams", 1)[1].split("\n### ", 1)[0].strip()
+            self.assertTrue(re.search(r"^- ", body, flags=re.M) or body.startswith("Nothing changes"), m.group(1))
+
+    def test_hook_is_silent_when_there_is_nothing_to_do(self):
+        self.assertEqual(self.hook(), "")
+        self.assertEqual(self.hook(stdin="not json"), "")
+        self.assertEqual(self.hook(stdin=""), "")
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(self.hook(cwd=Path(empty)), "")
+        hand_built = self.root / "hand-built"
+        fixtures.dutch_team(hand_built)
+        self.assertEqual(self.hook(cwd=hand_built), "")
+
+    def test_hook_speaks_once_the_team_is_behind_and_can_be_turned_off(self):
+        self.set_team_version("1.5.0")
+        before = tree(self.root)
+        message = json.loads(self.hook())["systemMessage"]
+        self.assertIn("matches plugin 1.5.0;", message)
+        self.assertIn("/project-agents:improve-agents", message)
+        self.assertEqual(tree(self.root), before, "the hook writes nothing")
+        sub = self.root / "src" / "deep"
+        sub.mkdir(parents=True)
+        self.assertIn("systemMessage", self.hook(cwd=sub), "the team of the folder above is found")
+        self.assertEqual(run("manifest.py", "setting", self.root, "update_notice=never").returncode, 0)
+        self.assertEqual(self.hook(), "")
+
+    def test_hook_says_or_older_for_a_manifest_from_before_1_6(self):
+        self.manifest.unlink()
+        fixtures.manifest_before_1_6(self.root)
+        self.assertIn("matches plugin 1.5.0 or older;", json.loads(self.hook())["systemMessage"])
+
+    def test_hook_does_not_look_past_the_repository_root(self):
+        self.set_team_version("1.5.0")
+        repo = self.root / "vendor" / "lib"
+        (repo / ".git").mkdir(parents=True)
+        self.assertEqual(self.hook(cwd=repo), "")
+
+    def test_a_folder_without_a_team_points_to_the_generator(self):
+        with tempfile.TemporaryDirectory() as empty:
+            result = run("team_status.py", empty)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("State:    none", result.stdout)
+        self.assertIn("/project-agents:generate-project-agents", result.stdout)
+
+    def test_a_heavy_start_recommends_streamline(self):
+        md = self.team["claude_md"]
+        md.write_text(md.read_text(encoding="utf-8") + "\n" + "A rule that every agent loads at start.\n" * 400,
+                      encoding="utf-8")
+        steps = self.status()["next_steps"]
+        self.assertTrue(any("streamline-agents" in step for step in steps), steps)
+
+    def test_the_plugin_declares_the_hook_and_it_names_an_existing_script(self):
+        import re
+        hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        entry = hooks["hooks"]["SessionStart"][0]
+        self.assertEqual(entry["matcher"], "startup")
+        command = entry["hooks"][0]["command"]
+        paths = set(re.findall(r'\$\{CLAUDE_PLUGIN_ROOT\}/([\w/.-]+)', command))
+        self.assertEqual(len(paths), 1)
+        self.assertTrue((PLUGIN / paths.pop()).is_file())
+        self.assertIn("--hook", command)
+        self.assertTrue(command.rstrip().endswith("|| exit 0"), "a missing Python must not fail a session start")
+
+
+class UsageReport(TempProject):
+    """Token counts per agent from the session logs: numbers and names only."""
+
+    def line(self, message_id: str, usage: dict, model: str = "claude-haiku-5-5", **extra) -> str:
+        return json.dumps({"type": "assistant", "timestamp": "2026-12-20T10:00:00.000Z", **extra,
+                           "message": {"id": message_id, "model": model, "role": "assistant",
+                                       "content": [{"type": "text", "text": "SECRET ANSWER"}], "usage": usage}})
+
+    def setUp(self):
+        super().setUp()
+        self.logs = self.root / "logs"
+        u1 = {"input_tokens": 10, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 0, "output_tokens": 50}
+        u2 = {"input_tokens": 5, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": 20}
+        user = json.dumps({"type": "user", "message": {"role": "user", "content": "SECRET PROMPT"}})
+        # a request is logged once per block of its answer: the same id and numbers on several lines
+        fixtures.write(self.logs, "aaaa1111.jsonl", "\n".join(
+            [user, self.line("m1", u1, "claude-opus-5-5"), self.line("m1", u1, "claude-opus-5-5"),
+             "{broken", self.line("m2", u2, "claude-opus-5-5")]) + "\n")
+        sub = {"input_tokens": 2, "cache_creation_input_tokens": 3000, "cache_read_input_tokens": 0, "output_tokens": 30}
+        for agent_id in ("x1", "x2"):
+            fixtures.write(self.logs, f"aaaa1111/subagents/agent-{agent_id}.jsonl",
+                           "\n".join([self.line("s1", sub, isSidechain=True)] * 3) + "\n")
+            fixtures.write(self.logs, f"aaaa1111/subagents/agent-{agent_id}.meta.json",
+                           json.dumps({"agentType": "code-reviewer", "model": "claude-haiku-5-5"}))
+        fixtures.write(self.logs, "aaaa1111/subagents/agent-x3.jsonl", self.line("s9", sub) + "\n")
+
+    def report(self, *args) -> dict:
+        result = run("usage_report.py", self.root, "--logs", self.logs, "--json", *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_each_request_is_counted_once_per_agent(self):
+        data = self.report()
+        rows = {a["agent"]: a for a in data["agents"]}
+        main = rows["main session"]
+        self.assertEqual((main["starts"], main["requests"], main["input_tokens"], main["output_tokens"]), (1, 2, 15, 70))
+        self.assertEqual((main["cache_creation_input_tokens"], main["cache_read_input_tokens"]), (1100, 1000))
+        self.assertEqual(main["start_tokens_median"], 1010)
+        self.assertEqual(main["model"], "claude-opus-5-5")
+        reviewer = rows["code-reviewer"]
+        self.assertEqual((reviewer["starts"], reviewer["requests"], reviewer["output_tokens"]), (2, 2, 60))
+        self.assertEqual(reviewer["start_tokens_median"], 3002)
+        self.assertEqual(rows["unnamed agent"]["starts"], 1)
+        self.assertEqual(data["agents"][0]["agent"], "main session")
+        self.assertAlmostEqual(sum(a["share"] for a in data["agents"]), 1.0, places=2)
+        self.assertEqual((data["from"], data["to"]), ("2026-12-20", "2026-12-20"))
+
+    def test_no_prompt_or_answer_text_is_printed_and_nothing_is_written(self):
+        before = tree(self.root)
+        text = run("usage_report.py", self.root, "--logs", self.logs).stdout
+        as_json = run("usage_report.py", self.root, "--logs", self.logs, "--json").stdout
+        for out in (text, as_json):
+            self.assertNotIn("SECRET", out)
+        self.assertIn("code-reviewer", text)
+        self.assertIn("not a price", text)
+        self.assertEqual(tree(self.root), before)
+
+    def test_sessions_are_picked_by_id_and_by_count(self):
+        import os
+        other = fixtures.write(self.logs, "bbbb2222.jsonl", self.line("m5", {"input_tokens": 7, "output_tokens": 1}) + "\n")
+        os.utime(other, (1, 1))   # older than the first session
+        self.assertEqual(self.report("--sessions", "1")["sessions"], ["aaaa1111"])
+        self.assertEqual(self.report()["sessions"], ["aaaa1111", "bbbb2222"])
+        picked = self.report("--session", "bbbb")
+        self.assertEqual(picked["sessions"], ["bbbb2222"])
+        self.assertEqual(picked["agents"][0]["input_tokens"], 7)
+        self.assertEqual(self.report("--since", "2026-01-01")["sessions"], ["aaaa1111"])
+
+    def test_a_log_it_cannot_read_is_named_not_guessed(self):
+        fixtures.write(self.logs, "cccc3333.jsonl", json.dumps({"type": "assistant", "tokens": {"in": 5}}) + "\n")
+        result = run("usage_report.py", self.root, "--logs", self.logs, "--session", "cccc")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Could not read 1 log file(s)", result.stdout)
+
+    def test_the_log_folder_is_found_from_the_project_path(self):
+        import usage_report
+        project = self.root / "my project"
+        project.mkdir()
+        home = self.root / "config"
+        name = usage_report.folder_name(project)
+        self.assertRegex(name, r"^[A-Za-z0-9-]+$")
+        fixtures.write(home, f"projects/{name.swapcase()}/s1.jsonl",
+                       self.line("m1", {"input_tokens": 4, "output_tokens": 2}) + "\n")
+        result = run_with("usage_report.py", project, "--json", env={"CLAUDE_CONFIG_DIR": str(home)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["agents"][0]["input_tokens"], 4)
+        missing = run_with("usage_report.py", self.root, env={"CLAUDE_CONFIG_DIR": str(home)})
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("No session logs found", missing.stdout)
+
+
+class PluginFilesOf111(unittest.TestCase):
+    """What 1.11.0 added to the skills: each text names only what exists, and the pieces agree."""
+
+    SKILLS = PLUGIN / "skills"
+
+    def read(self, *parts) -> str:
+        return PLUGIN.joinpath(*parts).read_text(encoding="utf-8")
+
+    def test_status_skill_is_typed_only_and_names_existing_scripts(self):
+        import re
+        skill = self.read("skills", "status", "SKILL.md")
+        self.assertIn("disable-model-invocation: true", skill.split("---", 2)[1])
+        scripts = set(re.findall(r"generate-project-agents/scripts/(\w+\.py)", skill))
+        self.assertEqual(scripts, {"team_status.py", "manifest.py", "usage_report.py"})
+        for script in scripts:
+            self.assertTrue((SCRIPTS / script).is_file(), script)
+        self.assertEqual(run("manifest.py", "setting", tempfile.gettempdir(), "update_notice=sometimes").returncode, 2)
+        # every state the script can print is explained in the skill
+        for state in ("generated", "mixed", "adopted", "unmanaged", "none", "unchanged", "edited by you", "yours"):
+            self.assertIn(f"`{state}`", skill, state)
+
+    def test_generate_skill_has_one_approval_screen_and_the_python_check(self):
+        skill = self.read("skills", "generate-project-agents", "SKILL.md")
+        for needle in ("**One screen, one round of questions.**", "single `AskUserQuestion` call",
+                       "**When Python is missing.**", "Microsoft Store", "`py -3`",
+                       '"Removing the team" in `references/re-running.md`', "`team_status.py`", "`usage_report.py`"):
+            self.assertIn(needle, skill)
+        self.assertNotIn("you may ask the location question together with the approval", skill)
+        for other in ("improve-agents", "streamline-agents", "status"):
+            self.assertIn("When Python is missing", self.read("skills", other, "SKILL.md"), other)
+
+    def test_the_removal_route_names_the_real_command(self):
+        rerun = self.read("skills", "generate-project-agents", "references", "re-running.md")
+        self.assertIn("## Removing the team", rerun)
+        usage = run("manifest.py").stdout
+        self.assertIn("manifest.py remove ROOT [--dry-run] [--include-edited]", usage)
+        for flag in ("remove . --dry-run", "`--include-edited`"):
+            self.assertIn(flag, rerun)
+        self.assertIn("update_notice", usage)
+
+    def test_the_workflow_template_offers_a_retro_only_with_a_reason(self):
+        template = self.read("skills", "generate-project-agents", "references", "orchestrator-skill-template.md")
+        phase7 = template.split("## Phase 7: Summary", 1)[1].split("## Skip the workflow when", 1)[0]
+        for needle in ("offers a retro, and only when the task gave a reason", "run a retro on this session",
+                       "at most once"):
+            self.assertIn(needle, phase7)
+        changelog = self.read("CHANGELOG.md").split(f"## {plugin_version()} ", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- **Workflow skill.** Phase 7", changelog.split("### Plugin", 1)[0])
+
+    def test_improve_agents_measures_before_it_asks(self):
+        skill = self.read("skills", "improve-agents", "SKILL.md")
+        measure, ask = skill.index('usage_report.py" . --sessions 10'), skill.index("Ask the user once for what the logs")
+        self.assertLess(measure, ask)
+        self.assertIn("steps 1.5 and 1.6", skill)
+        self.assertIn("usage_report.py", self.read("agents", "agent-team-builder.md"))
+
+    def test_eval_cases_are_complete_and_name_real_skills(self):
+        import re
+        evals = PLUGIN / "evals"
+        skills = {p.name for p in self.SKILLS.iterdir() if (p / "SKILL.md").is_file()}
+        cases = sorted(p for p in evals.iterdir() if p.is_dir() and p.name != "results")
+        self.assertGreaterEqual(len(cases), 9)
+        for case in cases:
+            self.assertTrue((case / "prompt.md").is_file(), case.name)
+            graders = sorted((case / "graders").glob("*.md"))
+            self.assertTrue(graders, case.name)
+            head = (case / "prompt.md").read_text(encoding="utf-8") + (
+                (case / "case.yaml").read_text(encoding="utf-8") if (case / "case.yaml").is_file() else "")
+            tag = re.search(r"tags: \[(\w+)\]", head)
+            self.assertIsNotNone(tag, case.name)
+            self.assertEqual(tag.group(1), case.name.split("-")[0].replace("quiet", "trigger"), case.name)
+            for grader in graders:
+                text = grader.read_text(encoding="utf-8")
+                self.assertRegex(text, r"\A---\ntype: (tool_used|file_exists|llm|regex|tool_order)\n", grader.name)
+                for named in re.findall(r"\?([a-z-]+)\"'", text):
+                    self.assertIn(named, skills, f"{case.name}/{grader.name}")
+            if (case / "case.yaml").is_file():
+                yaml = (case / "case.yaml").read_text(encoding="utf-8")
+                self.assertIn('schema_version: "1.1"', yaml)
+                self.assertIn(f"name: {case.name}\n", yaml)
+                script = re.search(r"scaffold_script: (\S+)", yaml).group(1)
+                self.assertTrue((case / script).read_text(encoding="utf-8").startswith("#!/usr/bin/env bash\n"))
+        # a case that proves nothing was written says so with a file grader, not with a judge's opinion
+        for case in (c for c in cases if c.name.startswith("flow-")):
+            self.assertTrue(any("exists: false" in g.read_text(encoding="utf-8")
+                                for g in (case / "graders").glob("*.md")), case.name)
+
+    def test_readme_and_maintainer_guide_name_what_exists(self):
+        import re
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        guide = (REPO / "docs" / "MAINTAINING.md").read_text(encoding="utf-8")
+        for script in set(re.findall(r"scripts/(\w+\.py)", readme + guide)):
+            self.assertTrue((SCRIPTS / script).is_file() or (self.SKILLS / "feedback" / "scripts" / script).is_file(),
+                            script)
+        for heading in ("## Quick start", "## What a proposal looks like", "## Removing the team"):
+            self.assertIn(heading, readme)
+        self.assertLess(readme.index("## Quick start"), readme.index("## Install: other routes"))
+        self.assertNotIn("## Releasing a change", readme)
+        self.assertIn("## Releasing a change", guide)
+        self.assertIn(f"Version {plugin_version()} ", guide)
+        for path in re.findall(r"\]\(((?!http)[^)#]+)\)", readme):
+            self.assertTrue((REPO / path).exists(), path)
+        for path in re.findall(r"\]\(((?!http)[^)#]+)\)", guide):
+            self.assertTrue((REPO / "docs" / path).resolve().exists(), path)
+        workflow = (REPO / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+        self.assertIn("python -m unittest discover -s tests", workflow)

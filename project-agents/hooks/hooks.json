@@ -1,0 +1,17 @@
+{
+  "description": "Says at session start when this project's agent team is older than the plugin in a way that changes its files. Silent otherwise; turn it off per project with update_notice=never.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/team_status.py\" --hook || python \"${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/scripts/team_status.py\" --hook || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

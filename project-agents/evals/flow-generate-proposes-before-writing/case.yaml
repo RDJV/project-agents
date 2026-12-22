@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: flow-generate-proposes-before-writing
+description: >-
+  On a project without agents the generate skill scans, shows a proposal and stops for approval. One prompt is all
+  an eval run gets, so a correct run ends at the question and has written nothing.
+tags: [flow]
+runs: 1
+context:
+  scaffold_script: fixture.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Agent]

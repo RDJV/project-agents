@@ -30,7 +30,7 @@ say so in the plan and recommend against it.
    issues share.
 4. **Show a plan** as a table: request, issue number, verdict (do, do differently, don't, needs the maintainer's
    decision) and one line of reasoning, then what you would change and where. Wait for the maintainer's choice.
-5. **Implement what was chosen**, following "Releasing a change" in the README: change the skill or helper, add or
+5. **Implement what was chosen**, following "Releasing a change" in `docs/MAINTAINING.md`: change the skill or helper, add or
    update tests in `tests/`, raise the version, run the tests and the validator.
 6. **Report** what changed and which issues it answers. Commit, push, comment on or close an issue only when the
    maintainer asks.
