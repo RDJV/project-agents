@@ -79,15 +79,15 @@
       "evidence": "The number of agents that ran tests, the number of repositories, and whether any of them overlapped."
     },
     {
-      "id": "first-run",
-      "issue": 17,
-      "title": "A first run on a project without a team",
+      "id": "first-run-config-only",
+      "issue": 28,
+      "title": "A first run where configuration is the product",
       "run": "generate",
       "team": "generated",
-      "since": "1.9.0",
-      "when": "The project had no agents before this run, and the team was written.",
-      "pass": "The run went from scan to written team without a step the skill or its references did not cover, and the validator reports no errors.",
-      "evidence": "The number of agents written; the errors and warnings of `validate_agents.py`."
+      "since": "1.15.2",
+      "when": "The project had no agents before this run, the scan gave `config_only: true`, and the team was written.",
+      "pass": "The run went from scan to written team without a step the skill or its references did not cover, the validator reports no errors, and the workflow sends a changed setting to the code-reviewer.",
+      "evidence": "The number of agents written; the errors and warnings of `validate_agents.py`; the signals and commands the scan gave."
     },
     {
       "id": "load-test-after-improve",

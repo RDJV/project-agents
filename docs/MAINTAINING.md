@@ -208,3 +208,6 @@ parts; `test-level-and-proof` in `open-checks.json` waits for it.
 
 Version 1.15.1 answers #27: the dry run refuses an edit that would break an agent. Covered by tests, among them the case
 from the issue; no run on a real project is needed to prove it.
+
+Version 1.15.2 answers #28: repositories where configuration is the product. The scanner and the validator are covered by
+tests, on a sample repository like the one in the issue. Not yet run: a generated workflow for such a repository.

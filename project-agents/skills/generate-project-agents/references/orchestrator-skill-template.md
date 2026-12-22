@@ -15,7 +15,18 @@ How to fill it in:
 - When the project has a `report_pattern`, use it wherever the template shows
   `{{report dir}}/<agent>/v<version>-<subject>-<date>.md`.
 - Keep the rules that hold the cost down as they are: the "Trivial" route, one reviewer at a time, and "open the
-  report only when the return leaves something out". Don't add "run all reviewers" shortcuts.
+  report only when the return leaves something out". Don't add "run all reviewers" shortcuts. The one exception is
+  the next point.
+- **Configuration is the product** (`config_only` in the scan, or the analysis found that configuration is the main
+  content). One wrong setting can take a service down there, so a changed setting is Small and gets the
+  `code-reviewer` pass. Leave out the three parts marked `{{not when configuration is the product: …}}` and keep the
+  part marked `{{when configuration is the product: …}}`. In every other project it is the other way round. Only the
+  text after the colon goes into the skill.
+- **A core role that was not generated.** Remove its row and its steps, and never send work to it; the validator warns
+  about that. Without `security-dependency-checker`, the `Security-sensitive: yes` line becomes: "show the user what
+  the reviewer named and what could go wrong, and go on only after they confirmed it; this team has no agent for it",
+  and step 3 of Phase 6 becomes that same confirmation, for a diff that touches security-sensitive code or a
+  reviewer that reports it.
 - The retro line at the end of Phase 7 stays as it is. When the project has a retro or improvement skill of its own
   (`claude.skill_details`), name that skill in the placeholder; otherwise drop the placeholder: the retro is then
   the `improve-agents` skill of the project-agents plugin, which the line does not need to name.
@@ -31,7 +42,7 @@ description: >-
   Plan-then-implement workflow for {{project name}} using the project's agent team. Use this whenever the user asks to
   plan, pick up, implement, build, fix or refactor a ticket, issue, user story, feature or bug in this project, gives a
   ticket key or issue link{{ such as "ABC-123", when the tracker key is known }}, or asks for an implementation plan,
-  even if they don't mention agents. Not for questions about the code or one-line changes.
+  even if they don't mention agents. Not for questions about the code{{not when configuration is the product:  or one-line changes}}.
 ---
 
 # {{project name}} workflow
@@ -99,8 +110,8 @@ the planner reports its own `Size:` line.
 
 | Size | Typical signs | Route |
 |---|---|---|
-| **Trivial** | A typo, a comment, formatting, docs only, a config value | No agents at all. Make the change. |
-| **Small** | One or two files, clear fix, no design choice | No Explore, no `planner`. State a three-line plan and implement it yourself (even when implementers exist). Then one `code-reviewer` pass when the diff changes behavior; `test-writer` only if behavior changed. |
+| **Trivial** | A typo, a comment, formatting, docs only{{not when configuration is the product: , a config value}} | No agents at all. Make the change. |
+| **Small** | One or two files, clear fix, no design choice{{when configuration is the product: , or one changed setting}} | No Explore, no `planner`. State a three-line plan and implement it yourself (even when implementers exist). Then one `code-reviewer` pass when the diff changes behavior; `test-writer` only if behavior changed. |
 | **Medium** | Several files or one module, some design choices | Full workflow. Verify once, after all steps. |
 | **Large** | Several modules{{ or repos}}, a data migration, a breaking or security-relevant change | Full workflow. Verify after each logical group of steps. |
 
@@ -179,7 +190,8 @@ A reviewer whose trigger does not match is not run "to be sure".
 4. Fix blocking findings and verify again. After two rounds with blocking findings left, stop and show the user what
    is still open.
 
-Before the summary, run the full check:
+Before the summary, run the full check{{when part of it starts a container or loads the config for real: ; ask the user
+before the part that starts something}}:
 [single] `{{full check command}}`
 [workspace] the "Full check" command of each affected repo.
 
@@ -199,7 +211,7 @@ the plan gets no such line, and one session gets it at most once.
 ## Skip the workflow when
 
 - The user asks a question about the code.
-- The change is trivial: a typo, a comment, formatting, docs only, a rename in one file, a config value. Make it and
-  run no agent.
+- The change is trivial: a typo, a comment, formatting, docs only, a rename in one
+  file{{not when configuration is the product: , a config value}}. Make it and run no agent.
 - The user explicitly says to skip planning. Offer a `code-reviewer` pass at the end when the diff changes behavior.
 ````

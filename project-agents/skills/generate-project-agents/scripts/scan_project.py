@@ -136,6 +136,19 @@ CI_FILES = {
     "bitbucket-pipelines.yml": "Bitbucket Pipelines", ".travis.yml": "Travis CI",
 }
 
+# Infrastructure config, by path: (tool, pattern). Leads, as every signal is.
+INFRA_FILES = (
+    ("Docker Compose", re.compile(r"(^|/)(docker-)?compose(\.[\w-]+)*\.ya?ml$", re.I)),
+    ("nginx", re.compile(r"(^|/)nginx[\w.-]*\.conf(\.template)?$"
+                         r"|(^|/)(nginx|conf\.d|sites-available|sites-enabled)/(.*/)?[^/]+\.conf(\.template)?$", re.I)),
+    ("Caddy", re.compile(r"(^|/)Caddyfile[^/]*$|\.caddyfile$", re.I)),
+    ("Traefik", re.compile(r"(^|/)traefik[\w-]*\.(ya?ml|toml)$|(^|/)traefik/(.*/)?[^/]+\.(ya?ml|toml)$", re.I)),
+    ("HAProxy", re.compile(r"(^|/)haproxy[\w.-]*\.cfg$", re.I)),
+)
+COMPOSE_DEFAULTS = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+# Languages that configure or glue; a repository with only these has no application code.
+CONFIG_LANGS = {"YAML", "Shell", "PowerShell", "Terraform"}
+
 API_SPEC_RE = re.compile(r"^(openapi|swagger)[\w.-]*\.(ya?ml|json)$|\.(graphql|gql|proto)$", re.I)
 MIGRATION_DIR_RE = re.compile(
     r"(^|/)(db/migration|db/migrate|db/changelog|migrations|alembic/versions|prisma/migrations|database/migrations)$")
@@ -791,6 +804,14 @@ def guess_commands(proj: Path, info: dict) -> dict:
         cmds.setdefault("test", "cargo test")
     if (proj / "composer.json").exists() and "PHPUnit" in signals.get("test", []):
         cmds.setdefault("test", "vendor/bin/phpunit")
+    # -q on purpose: without it `config` prints every value it filled in, secrets from .env included
+    compose = [i["file"] for i in info.get("infra_files", []) if i["tool"] == "Docker Compose"]
+    if any(f in COMPOSE_DEFAULTS for f in compose):
+        cmds["compose_check"] = "docker compose config -q"
+    elif compose:
+        cmds["compose_check"] = f"docker compose -f {compose[0] if len(compose) == 1 else '<file>'} config -q"
+    if info.get("config_only") and info["languages"].get("Shell"):
+        cmds["shell_check"] = "bash -n <script>"
     if info.get("dotnet"):
         cmds.setdefault("build", "dotnet build")
         cmds.setdefault("test", "dotnet test")
@@ -1059,7 +1080,7 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         "is_git_repo": (proj / ".git").exists(),
         "modules": sorted(display_path(m, proj) for m in modules),
         "manifests": [], "languages": {}, "signals": {}, "package_manager": None,
-        "ci": [], "containers": [], "api_specs": [], "migration_dirs": [], "migrations": [], "docs": [],
+        "ci": [], "containers": [], "infra_files": [], "api_specs": [], "migration_dirs": [], "migrations": [], "docs": [],
         "claude": {}, "file_count": 0, "truncated": False,
     }
     migration_configs: list[Path] = []
@@ -1135,6 +1156,9 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
                 one_worker.append({"tool": "Playwright", "source": rel_path})
             if is_test_guide(rel_path):
                 guides.append(rel_path)
+            tool = next((t for t, pattern in INFRA_FILES if pattern.search(rel_path)), None)
+            if tool:
+                info["infra_files"].append({"tool": tool, "file": rel_path})
             if fn in ("Dockerfile", "Containerfile") or fn.startswith(("docker-compose", "compose.")):
                 info["containers"].append(rel_file(rel, fn))
             if fn == "Chart.yaml":
@@ -1161,7 +1185,12 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
     for key, cat, label in NODE_SIGNATURES:
         if any(dep.startswith(key) if key.endswith("/") else dep == key for dep in node_deps):
             add(cat, label)
+    for found in info["infra_files"]:
+        add("infra", found["tool"])
     info["signals"] = signals
+    # configuration is the product: infrastructure config, no dependency manifest and no application code
+    info["config_only"] = (not info["manifests"] and set(langs) <= CONFIG_LANGS
+                           and bool(info["infra_files"] or info["containers"] or langs["Terraform"]))
 
     for lock, pm in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lockb", "bun"), ("package-lock.json", "npm")):
         if (proj / lock).exists():
@@ -1269,7 +1298,7 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
                 hints.append(f"{fn}: {line.strip()[:160]}")
     info["issue_tracker_hints"] = hints
 
-    for key in ("manifests", "api_specs", "containers", "migration_dirs", "migrations", "docs", "modules"):
+    for key in ("manifests", "infra_files", "api_specs", "containers", "migration_dirs", "migrations", "docs", "modules"):
         info[key] = info[key][:25]
     return info
 

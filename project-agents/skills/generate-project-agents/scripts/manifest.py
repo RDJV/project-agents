@@ -57,7 +57,7 @@ from claude_md_block import BEGIN, END, problems as block_problems, read as read
 
 MANIFEST = Path(".claude") / "generate-project-agents.json"
 VERSION = 5
-SKILL_VERSION = "1.15.1"   # fallback; the plugin manifest is the source of truth
+SKILL_VERSION = "1.15.2"   # fallback; the plugin manifest is the source of truth
 CHANGELOG = Path(__file__).resolve().parents[3] / "CHANGELOG.md"
 
 

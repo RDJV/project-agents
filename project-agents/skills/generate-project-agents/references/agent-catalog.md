@@ -60,9 +60,11 @@ Include in its prompt: the repo map (workspace mode), architecture conventions f
 
 Include when: almost always. Reviews the current diff against the plan and the project's conventions, and reports only problems that affect correctness, security, maintainability or the conventions in CLAUDE.md. It runs after a completed implementation step with a non-trivial diff, not for typos, comments, formatting or docs-only changes: a fast model is cheap per run, but a run on every edit is not. Bash only for `git diff`, `git status`, `git log` (with `-C <repo>` in a workspace).
 
+**Static config checks.** In a project without tests and CI, those checks are the only automatic ones, so the reviewer may also run the ones that only read: `docker compose config -q` (always with `-q`: without it the command prints every value it filled in, secrets from `.env` included) and `bash -n <script>`. List them in its Boundaries. A check that fails is a Blocking finding; one that can't run goes under `Not reviewed:`. Not for the reviewer: a check that starts a container or loads the config for real, such as `nginx -t` in a throwaway container (nginx refuses a config with upstream names that don't resolve, so it needs an `--add-host` for each) or `caddy validate` (it provisions the modules, and can fail next to a running Caddy). Those belong in the workflow's full check, `(unverified)` until someone ran them.
+
 A fast model reviews narrowly well and broadly poorly, so keep its prompt to a short, concrete checklist drawn from this project's conventions. In a project with tests, two items of that checklist are fixed: a test that was removed, skipped or weakened without a reason in the plan is Blocking, and a new browser test for something a lower level could have caught is Should fix. If the user finds its reviews too shallow, the fix is `model: sonnet` (record it as an override), not a longer prompt.
 
-Escalation: if the change touches security-sensitive code (auth, crypto, permissions, input parsing) the reviewer says so in its report, and the orchestrator then also runs the security-dependency-checker.
+Escalation: if the change touches security-sensitive code (auth, crypto, permissions, input parsing) the reviewer says so in its report, and the orchestrator then also runs the security-dependency-checker, or asks the user to confirm when the team has none.
 
 ### test-writer
 
@@ -180,6 +182,7 @@ Claude Code already has `Explore` (a search agent without Edit or Write) and `ge
 This is the only place the sizes are stated. They are a guideline for what this skill proposes, not a limit a team is measured against.
 
 - Single repo or monorepo: 3 to 5. The four core roles, plus at most one specialist.
+- A repository where configuration is the product (`config_only` in the scan): 2 is normal, the planner and the code-reviewer. There is nothing for a test-writer or a dependency checker to work on.
 - Workspace: up to 7. The four core roles, implementers for the stacks that differ, and at most one more specialist.
 - **Exception: domain specialists.** An agent that owns a distinct part of the domain (a pricing engine, a regulated calculation, an integration with its own rules) and keeps its own report series doesn't count toward the size. Its description can't be confused with a core role's, so it doesn't cost the delegation accuracy the guideline protects. A team of four core roles plus two such specialists is fine.
 - Over the guideline without that exception: merge. Fold the weakest specialist into the agent that does that work (for example migration rules into the repo implementer) and say so in the proposal.

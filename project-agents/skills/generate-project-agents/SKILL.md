@@ -101,10 +101,11 @@ Read the scan from the command output; don't save it in the project. If the outp
 The scan reports the mode (`single`, `monorepo` or `workspace`) and, per project (in a workspace, the git submodules the root's `.gitmodules` declares are projects too, listed in a `.code-workspace` file or not; `workspace.submodules_not_in_code_workspace` and `workspace.submodules_not_initialised` name the ones to mention):
 
 - `name`, `slug`: the name the project gives itself in its manifest (workspace root: the `.code-workspace` file that is not named after one of its folders), falling back to the folder name. The root never shares a slug with one of its projects. Use `slug` of the root entry as `<project-slug>`.
-- `languages`, `modules`, `manifests`, `signals` (framework, test, lint, migrations, data, api, security, errors, performance), `package_manager` (JavaScript only) and `python_tool`.
+- `languages`, `modules`, `manifests`, `signals` (framework, test, lint, migrations, data, api, security, errors, performance, infra), `package_manager` (JavaScript only) and `python_tool`.
 - `ci_commands`: the commands the CI files run. `package_scripts`: the scripts in package.json. `commands_guess`: a guess from the tooling.
 - `ci`, `containers`, `api_specs`, `docs`, `readme`, `issue_tracker_hints` (lines from README/CLAUDE.md that mention a tracker).
 - `migrations` (tool, directory, number of files, the config that points at it) and `migration_dirs`. Directories are found by name and through the tool's config (Drizzle, Prisma, Knex, Alembic, Flyway, Liquibase), so `drizzle/` is found even though nothing in its name says "migrations".
+- `infra_files`: compose files and reverse proxy configs (nginx, Caddy, Traefik, HAProxy), each with its tool. `config_only`: `true` when configuration is the product: such files or Terraform, no dependency manifest and no application code. The team is then smaller and a changed setting is not trivial; the catalog and the workflow template say how.
 - `testing`: leads on the tests. `one_worker`: Playwright set to one worker everywhere (one worker in CI only is its documented advice and is not listed); `fixed_waits`: the number of waits for a fixed time in the test files, and the files with the most; `guides`: files that may be the project's test guide.
 - `package_scripts_not_in_claude_md`: scripts CLAUDE.md never names as a command; documentation gaps worth mentioning.
 - `claude`: existing `CLAUDE.md`, `AGENTS.md`, agents, skills, managed block, manifest, and:

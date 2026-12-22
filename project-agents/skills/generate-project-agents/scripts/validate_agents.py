@@ -57,6 +57,7 @@ KNOWN_FIELDS = {
 }
 HELPER = "agent-team-builder"   # the skill's own helper: not part of the project team
 MARKER_RE = re.compile(r"<!--\s*generate-project-agents:\s*agent=(\S+)\s+version=(\d+\.\d+\.\d+)\s+skill=(\S+)\s*-->")
+CORE_ROLES = ("planner", "code-reviewer", "test-writer", "security-dependency-checker")   # named by the template
 REQUIRED_SECTIONS = ["Context", "How to work", "Output", "Boundaries"]
 READ_ONLY_HINT = ("planner", "review", "security", "investigator")
 LEVEL_RE = re.compile(r"report\s+level:\s*(always|on-findings|never)", re.I)   # the step may be re-wrapped
@@ -466,6 +467,10 @@ def validate_skill(path: Path, agent_names: list[str]) -> tuple[list[str], list[
             warnings.append(f"agent '{agent}' is not mentioned in the workflow")
         elif uses == body_count(team, agent):
             warnings.append(f"agent '{agent}' is listed in the Team table but no phase says when to use it")
+    for role in CORE_ROLES:
+        if role not in agent_names and f"`{role}`" in body:
+            warnings.append(f"the workflow sends work to '{role}', but the team has no such agent; say what "
+                            "happens instead (orchestrator-skill-template.md)")
     e, w = check_agent_table(team, agent_names, "workflow Team table")
     return errors + e, warnings + w
 

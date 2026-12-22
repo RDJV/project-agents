@@ -2583,6 +2583,95 @@ class TestingLeads(TempProject):
         self.assertEqual(sorted(self.leads()["guides"]), sorted(guides))
 
 
+class ConfigurationOnly(TempProject):
+    """Repositories where configuration is the product (#28)."""
+
+    def setUp(self):
+        super().setUp()
+        fixtures.write(self.root, "docker-compose.yml", "services: {}\n")
+        fixtures.write(self.root, "nginx/conf.d/site.conf", "server {}\n")
+        fixtures.write(self.root, "scripts/deploy.sh", "docker compose up -d\n")
+        fixtures.write(self.root, "README.md", "# Stack\n")
+
+    def project(self) -> dict:
+        return scan(self.root)["projects"][0]
+
+    def test_the_scan_gives_signals_and_checks(self):
+        project = self.project()
+        self.assertTrue(project["config_only"])
+        self.assertEqual(project["signals"]["infra"], ["Docker Compose", "nginx"])
+        self.assertIn({"tool": "nginx", "file": "nginx/conf.d/site.conf"}, project["infra_files"])
+        self.assertEqual(project["commands_guess"],
+                         {"compose_check": "docker compose config -q", "shell_check": "bash -n <script>"})
+
+    def test_application_code_or_a_manifest_makes_it_an_ordinary_project(self):
+        code = fixtures.write(self.root, "app/main.py", "print(1)\n")
+        project = self.project()
+        self.assertFalse(project["config_only"])
+        self.assertIn("compose_check", project["commands_guess"])
+        self.assertNotIn("shell_check", project["commands_guess"])
+        code.unlink()
+        fixtures.write(self.root, "package.json", "{}")
+        self.assertFalse(self.project()["config_only"])
+
+    def test_scripts_or_docs_alone_are_not_configuration(self):
+        (self.root / "docker-compose.yml").unlink()
+        (self.root / "nginx/conf.d/site.conf").unlink()
+        self.assertFalse(self.project()["config_only"])
+
+    def test_the_tool_is_known_by_its_path(self):
+        def tool(path):
+            return next((name for name, pattern in scan_project.INFRA_FILES if pattern.search(path)), None)
+        for path, expected in {
+                "compose.yaml": "Docker Compose", "stack/compose.prod.yml": "Docker Compose",
+                "docker-compose.override.yml": "Docker Compose", "Caddyfile": "Caddy", "sites/shop.caddyfile": "Caddy",
+                "nginx.conf": "nginx", "proxy/nginx/default.conf.template": "nginx", "sites-enabled/a.conf": "nginx",
+                "traefik.yml": "Traefik", "traefik/dynamic/tls.toml": "Traefik", "haproxy.cfg": "HAProxy",
+                "docs/decompose.yml": None, "compose.json": None, "supervisor.conf": None, "src/composer.yaml": None,
+                }.items():
+            self.assertEqual(tool(path), expected, path)
+
+    def test_a_compose_file_elsewhere_is_named_in_the_check(self):
+        (self.root / "docker-compose.yml").unlink()
+        fixtures.write(self.root, "stack/compose.yaml", "services: {}\n")
+        self.assertEqual(self.project()["commands_guess"]["compose_check"], "docker compose -f stack/compose.yaml config -q")
+        fixtures.write(self.root, "media/compose.yaml", "services: {}\n")
+        self.assertEqual(self.project()["commands_guess"]["compose_check"], "docker compose -f <file> config -q")
+
+    def test_no_text_suggests_the_check_that_prints_secrets(self):
+        import re
+        for file in [*PLUGIN.rglob("*.md"), SCRIPTS / "scan_project.py"]:
+            for command in re.findall(r"docker compose (?:-f \S+ )?config\b.{0,4}", file.read_text(encoding="utf-8")):
+                self.assertIn("-q", command, file)
+
+    def workflow(self, config_product: bool) -> str:
+        """The template filled in the way its own instructions say."""
+        import re
+        text = (SCRIPTS.parent / "references" / "orchestrator-skill-template.md").read_text(encoding="utf-8")
+        text = text.split("````markdown\n", 1)[1].split("\n````", 1)[0]
+        text = re.sub(r"\{\{not when configuration is the product: (.*?)\}\}", "" if config_product else r"\1", text)
+        return re.sub(r"\{\{when configuration is the product: (.*?)\}\}", r"\1" if config_product else "", text)
+
+    def test_a_changed_setting_is_small_only_where_configuration_is_the_product(self):
+        ordinary, product = self.workflow(False), self.workflow(True)
+        self.assertIn("| A typo, a comment, formatting, docs only, a config value | No agents at all.", ordinary)
+        self.assertIn("Not for questions about the code or one-line changes.", ordinary)
+        self.assertIn("a rename in one\n  file, a config value. Make it", ordinary)
+        self.assertNotIn("changed setting", ordinary)
+        self.assertNotIn("a config value", product)
+        self.assertNotIn("one-line changes", product)
+        self.assertIn("no design choice, or one changed setting |", product)
+
+    def test_the_validator_names_a_core_role_the_team_lacks(self):
+        agent = fixtures.write(self.root, ".claude/agents/code-reviewer.md", fixtures.current_agent())
+        skill = fixtures.write(self.root, ".claude/skills/x-workflow/SKILL.md",
+                               "---\nname: x-workflow\ndescription: Plans.\n---\n## Team\n\n| Agent | Role | Model |\n|---|---|---|\n"
+                               "| `code-reviewer` | Reviews | haiku |\n\nRun `code-reviewer`, then `security-dependency-checker`.\n")
+        result = run("validate_agents.py", agent.parent, "--skill", skill)
+        self.assertIn("sends work to 'security-dependency-checker', but the team has no such agent", result.stdout)
+        self.assertNotIn("sends work to 'code-reviewer'", result.stdout)
+
+
 class TestLevelsAndProof(TempProject):
     """The proof step and the test levels, added in 1.15.0 (#30): the texts have to agree."""
 
