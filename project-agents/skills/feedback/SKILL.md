@@ -31,6 +31,8 @@ said yes. The commands below use `python`; on macOS and Linux that is often `pyt
   nothing (an audit) still writes nothing.
 - **Offering is not pushing.** When the user declines, drop it. If the project has a manifest, store the choice
   with `manifest.py setting . feedback=never` (the generate-project-agents skill's script) so later runs don't ask.
+  Without a manifest, the same command creates a small file in the project with that setting only: run it only after
+  the user agreed to that file.
 
 ## Steps
 

@@ -50,15 +50,16 @@ The reading and sorting of step 2 and the edits files of steps 3 to 5 are work f
 ```bash
 python "<scripts>/scan_project.py" . --out auto
 python "<scripts>/manifest.py" check .
-claude --version
 ```
+
+The Claude Code version is `claude_code` in the scan: that of the session you are in. Only when it is `null`, run `claude --version`, and say that this can be another installation than the one the user works in: an editor extension brings its own.
 
 Read from the root entry of the scan:
 
-- `claude.always_loaded`: the characters every agent start loads, the files that make them up, `agents_loading`, and `times_median_agent_prompt` over those agents (`null` when every agent already sets `omitClaudeMd`: the conversion is done, so say that and stop);
+- `claude.always_loaded`: the characters every agent start loads, the files that make them up, `agents_loading`, and `times_median_agent_prompt` over those agents (`null` when every agent already sets `omitClaudeMd`: the conversion is done: do the short check below and stop);
 - `claude.agent_details`: per agent `prompt_chars`, `start_chars` (what it loads besides its own prompt), `omit_claude_md` and `skills`;
 - `claude.descriptions`: what every main session pays for descriptions; each rule skill adds one;
-- `claude.claude_md_references`: lines in agents, skills and rule files that send the reader to CLAUDE.md;
+- `claude.claude_md_references`: lines in agents, skills and rule files that send the reader to CLAUDE.md. Those with `read_by: agents` (agents, rule files, preloaded skills) come first; `probably_fine` marks a line that only names another folder's file, such as `<repo>/CLAUDE.md`. `to_check` counts what is left for agents, and `by_file` counts every line per file, also those the list of 30 leaves out;
 - `claude.guard_tests` with kind `reads`: tests the changed files must keep passing;
 - `team_state` from the manifest check: `generated` and `mixed` follow the generator's contract, `unmanaged` and `adopted` the project's own conventions.
 
@@ -75,6 +76,14 @@ Then tell the user the numbers and give an honest verdict:
 | Claude Code older than 2.1.271, or the version can't be read | `omitClaudeMd` is not available. Stop, or ask the user to update |
 | The team's files load through `--add-dir` | The conversion works, but every check in steps 4 and 5 needs a new session |
 | Otherwise | Go on: say what an agent start loads now, and that step 2 will show what each role would load afterwards |
+
+**A team that is already converted.** When every agent sets `omitClaudeMd`, there is nothing to convert, and this run writes nothing. Give the user a short check in place of the steps below:
+
+1. What an agent start loads now, per role: `start_chars` of each agent, grouped by the skills they preload.
+2. The lines an agent can follow back to the root CLAUDE.md: read the `to_check` ones and name those that really send it there. A line about a repository's own CLAUDE.md is right as it is.
+3. Offer one load test: the check of step 4 on one agent, the cheapest read-only one. It costs one start of that agent, so ask first. It is the only proof that the agents still get their rules, and worth it after an update of Claude Code. When the user declines, say that this run did not test it.
+
+Report what you found and stop. A leftover line is fixed only when the user asks for it.
 
 ## Step 2: Sort the rules and agree on a plan
 
@@ -95,7 +104,7 @@ Delegate `streamline` to the helper. It reads CLAUDE.md, the rule files without 
 
 **Give each agent its skills by role.** Agents that write code and commit get all of them; reviewers the base and code skills; testers, explorers, planners and checkers the base skill, plus what their work shows they need. An agent that needs nothing from CLAUDE.md at all still gets the base skill.
 
-**Find what would undo the saving.** Every line in `claude.claude_md_references` sends an agent to CLAUDE.md; an agent that follows one reads the whole file. Each gets a new target in the plan: the rule skill's section, or a rule with `paths`. In a generated agent the fixed first step is such a line; step 4 replaces it with the role-skills variant.
+**Find what would undo the saving.** Every line in `claude.claude_md_references` with `read_by: agents` can send an agent to CLAUDE.md; an agent that follows one reads the whole file. Each that means the root file gets a new target in the plan: the rule skill's section, or a rule with `paths`. In a generated agent the fixed first step is such a line; step 4 replaces it with the role-skills variant.
 
 **Rules with `paths` that an agent may not trigger.** A rule file with `paths` loads only when the agent reads a matching file. An agent that works from a plan, a diff or a brief may never open one. For each such agent the plan names the scoped rule files its work depends on, and step 4 adds a line to its prompt to read them; the workflow names any further one in the brief.
 
@@ -184,4 +193,4 @@ Scan once more and give the numbers next to those of step 1: per role what an ag
 - suggest committing, and starting a new session before the next task;
 - to see the effect in tokens: run one comparable task before and after, then `python "<scripts>/usage_report.py" . --session <id>` for each of the two sessions. `Start size` per agent is what one start loads, measured; `/usage` gives the subagent share of the whole.
 
-Offer once, in one line, to draft feedback for the plugin's maintainer when a step did not go by the book, most of all when step 4 showed something this skill's table of facts does not say. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed); don't offer when `settings.feedback` is `never`.
+Offer once, in one line, to draft feedback for the plugin's maintainer when a step did not go by the book, most of all when step 4 showed something this skill's table of facts does not say. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed); don't offer when `settings.feedback` is `never`. On no, store that as "Storing a no" in the `generate-project-agents` skill says.

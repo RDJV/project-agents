@@ -18,7 +18,7 @@ For whoever changes the plugin. Users of the plugin need only the [README](../RE
 | `.github/workflows/tests.yml` | Runs the tests on Windows, macOS and Linux, on Python 3.8 and 3.13 |
 | `project-agents/CHANGELOG.md` | What changed per version, split into "Generated teams" and "Plugin" |
 | `project-agents/skills/feedback/` | The feedback skill: drafts an anonymous report or idea for the maintainer |
-| `project-agents/agents/agent-team-builder.md` | Helper agent (`claude-opus-5-5`, medium effort) that does the analysis, audits and writing |
+| `project-agents/agents/agent-team-builder.md` | Helper agent (the `opus` alias, medium effort) that does the analysis, audits and writing |
 | `tests/` | Tests for the scripts and for the agreement between the skills, the helper and the README; not part of the installed plugin |
 | `.claude/skills/process-feedback/` | For the maintainer: turns feedback issues into a reviewed plan; not part of the plugin |
 
@@ -80,11 +80,16 @@ Linux or WSL2 only. The README in the evals folder has the commands and what eac
 
 ## When a new Claude model comes out
 
-The `choose-models` skill reads the documentation on every run, so users see a new model without a release. The
-bundled facts are its fallback, and `status` uses them. With the next release, update `facts` in
+The `choose-models` skill refreshes facts older than three days from the documentation, and any facts when the user
+says a new model is out, so users see a new model without a release. The bundled facts are its fallback, and `status`
+uses them. With the next release, update `facts` in
 `project-agents/skills/choose-models/references/models.json` (values from the pages under `sources`, then `checked`),
 and read `roles` again: does the advice still hold for the new model? A changed default goes into
-`agent-catalog.md`, the table in `improve-agents` and the README as well; a test compares the first two with the file.
+`agent-catalog.md` and the README as well; a test compares the catalog with the file. `improve-agents` reads the file
+itself. Roles with `"generated": false` are advice for hand-built agents only and are not in the catalog.
+
+The helper runs on the alias `opus` and needs no change; a test holds it to an alias. Do read the new model's `note`: a
+condition such as data retention then reaches every user of the helper.
 
 ## Processing feedback
 
@@ -159,3 +164,10 @@ the default shell, one with the hook set to PowerShell, and one with PowerShell 
 does not exist. The tests pass on Windows (Python 3.13), on Ubuntu with only `python3` (3.12) and in a container
 with both names (3.8). Not run: a Windows machine that really has no Git Bash, where Claude Code picks PowerShell
 by itself, and the hook in a real session on macOS or Linux.
+
+Version 1.13.0 answers four issues (#22 to #25) from two projects with hand-built teams: an "audit only" choice that
+sticks, roles for agents with other names, facts that are not read again on the day they were checked, CLAUDE.md
+references sorted by reader, and a short check for a team that is already converted. The scripts are covered by tests
+and were tried on a small sample team. Not yet run on a real project: the question that stores "audit only", a
+`choose-models` run with `--role` and `--remember`, the short check of `streamline-agents`, and the helper on the
+`opus` alias. The advice for `change-reviewer`, `test-runner` and `code-explorer` is not measured.

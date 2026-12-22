@@ -172,6 +172,26 @@ class ExistingTeamWithoutManifest(TempProject):
         self.assertEqual(refused.returncode, 1)
         self.assertIn("adopted", refused.stdout)
 
+    def test_audit_only_is_remembered_without_registering_a_file(self):
+        result = run("manifest.py", "setting", self.root, "team_mode=audit-only")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("registers no file", result.stderr)
+        after = tree(self.root)
+        self.assertEqual(set(after) - set(self.before), {".claude/generate-project-agents.json"})
+        self.assertEqual({p: h for p, h in after.items() if p in self.before}, self.before)
+        check = manifest_check(self.root)
+        self.assertEqual((check["team_state"], check["settings"]["team_mode"]), ("unmanaged", "audit-only"))
+        self.assertEqual((check["adopted"], check["unchanged"], check["blocks"]), ([], [], {}))
+        status = run("team_status.py", self.root).stdout
+        self.assertIn("you chose audit only", status)
+        self.assertNotIn("never looked at it", status)
+        # declining feedback sticks in the same file, and a second setting is no news
+        self.assertNotIn("created", run("manifest.py", "setting", self.root, "feedback=never").stderr)
+        self.assertEqual(manifest_check(self.root)["settings"]["feedback"], "never")
+        # adopting the team later replaces the choice
+        self.assertEqual(run("manifest.py", "adopt", self.root).returncode, 0)
+        self.assertEqual(manifest_check(self.root)["settings"]["team_mode"], "adopted")
+
     def test_generated_agent_next_to_the_team_makes_it_mixed(self):
         fixtures.write(self.root, ".claude/agents/code-reviewer.md", fixtures.generated_agent())
         self.assertEqual(manifest_check(self.root)["team_state"], "mixed")
@@ -1330,6 +1350,38 @@ class SubmoduleWorkspace(TempProject):
                          {".claude/agents/bouwer.md", ".claude/agents/reviewer.md", ".claude/skills/rapport/SKILL.md"})
         self.assertTrue(any("sectie Git van CLAUDE.md" in r["text"] for r in references["lines"]))
 
+    def test_references_are_sorted_by_who_reads_them_and_counted_per_file(self):
+        fixtures.write(self.root, ".claude/skills/zz-rules/SKILL.md",
+                       "---\nname: zz-rules\ndescription: Preloaded.\n---\nZie CLAUDE.md.\n")
+        fixtures.write(self.root, ".claude/skills/aa-main/SKILL.md",
+                       "---\nname: aa-main\ndescription: Mine.\n---\n" + "Werk CLAUDE.md bij.\n" * 40)
+        agent = self.root / ".claude/agents/reviewer.md"
+        agent.write_text(agent.read_text(encoding="utf-8").replace("model: sonnet\n", "model: sonnet\nskills: zz-rules\n")
+                         + "\nLees `winkel/CLAUDE.md` van die map.\n", encoding="utf-8")
+        references = scan(self.root)["projects"][0]["claude"]["claude_md_references"]
+        self.assertEqual((references["total"], references["read_by_agents"], references["to_check"]), (45, 4, 3))
+        self.assertEqual(len(references["lines"]), 30)
+        self.assertEqual([r["read_by"] for r in references["lines"][:5]], ["agents"] * 4 + ["main session"])
+        self.assertEqual([r["probably_fine"] for r in references["lines"][:4]], [False, False, False, True])
+        self.assertEqual(references["by_file"][".claude/skills/aa-main/SKILL.md"], 40)
+        self.assertEqual(sum(references["by_file"].values()), references["total"])
+
+    def test_only_a_path_to_another_folder_is_probably_fine(self):
+        for line, fine in (("Read `<repo>/CLAUDE.md`.", True), ("see ./shop/api/CLAUDE.md", True),
+                           ("Read CLAUDE.md of the repo", False), ("Read ./CLAUDE.md", False),
+                           ("`shop/CLAUDE.md` and CLAUDE.md", False), ("../CLAUDE.md", False),
+                           ("~/.claude/CLAUDE.md", False), (".claude/CLAUDE.md", False),
+                           ("<project-root>/CLAUDE.md", False), ("$CLAUDE_PROJECT_DIR/CLAUDE.md", False)):
+            self.assertEqual(scan_project.names_another_claude_md(line), fine, line)
+
+    def test_the_scan_names_the_version_of_the_running_session(self):
+        import os
+        for agent, version in (("claude-code_2-1-355_agent", "2.1.355"), ("", None)):
+            env = dict(os.environ, AI_AGENT=agent, CLAUDE_CODE_EXECPATH="")
+            out = subprocess.run([sys.executable, str(SCRIPTS / "scan_project.py"), str(self.root)], env=env,
+                                 capture_output=True, text=True, encoding="utf-8").stdout
+            self.assertEqual(json.loads(out)["claude_code"], version)
+
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")
 class UntrackedTeamFiles(TempProject):
@@ -1463,6 +1515,10 @@ class PluginFiles(unittest.TestCase):
         self.assertIn("are preloaded as skills", contracts)
         self.assertIn("recommend the `streamline-agents` skill", generate)
         self.assertIn("2.1.271", skill)
+        self.assertIn("`claude_code` in the scan", skill)
+        self.assertIn("**A team that is already converted.**", skill)
+        for key in ("read_by", "to_check", "by_file", "probably_fine"):
+            self.assertIn(f"`{key}", skill)
 
     def test_retro_mode_names_only_what_exists_and_the_helper_knows_it(self):
         import re
@@ -1536,6 +1592,27 @@ class PluginFiles(unittest.TestCase):
             self.assertIn("type `/project-agents:feedback`", text, skill)
             self.assertNotIn("use the `project-agents:feedback` skill", text, skill)
 
+    def test_the_helper_runs_on_an_alias_so_it_never_lags_behind(self):
+        import agent_models
+        from validate_agents import parse_frontmatter
+        head = parse_frontmatter((PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8"))[0]
+        self.assertIn(head["model"], agent_models.ALIASES)
+        for skill in ("generate-project-agents", "improve-agents"):
+            text = (PLUGIN / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn(f"the `{head['model']}` alias at {head['effort']} effort", text, skill)
+
+    def test_the_audit_only_choice_is_asked_for_and_honoured(self):
+        skill = (PLUGIN / "skills" / "generate-project-agents" / "SKILL.md").read_text(encoding="utf-8")
+        existing = (SCRIPTS.parent / "references" / "existing-team.md").read_text(encoding="utf-8")
+        rerun = (SCRIPTS.parent / "references" / "re-running.md").read_text(encoding="utf-8")
+        for text in (skill, existing, rerun):
+            self.assertIn("`settings.team_mode: audit-only`", text)
+        self.assertIn("setting . team_mode=audit-only", existing)
+        self.assertIn("the next run asks the standard question again", existing)
+        self.assertIn("**Storing a no.**", skill)
+        for name in ("improve-agents", "streamline-agents"):
+            self.assertIn('"Storing a no"', (PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8"), name)
+
     def test_helper_agent_has_no_cost_warnings(self):
         result = run("validate_agents.py", PLUGIN / "agents" / "agent-team-builder.md")
         self.assertNotIn("warning", result.stdout)
@@ -1553,9 +1630,12 @@ class PluginFiles(unittest.TestCase):
         import re
         scripts = set(re.findall(r'<scripts>/(\w+\.py)', skill))
         self.assertEqual(scripts, {"scan_project.py", "manifest.py", "validate_agents.py", "apply_edits.py",
-                                   "claude_md_block.py", "usage_report.py"})
+                                   "claude_md_block.py", "usage_report.py", "agent_models.py"})
         for script in scripts:
             self.assertTrue((SCRIPTS / script).is_file(), script)
+        # one source for the default models: the file choose-models uses, not a table of its own
+        self.assertIn("`../choose-models/references/models.json`", skill)
+        self.assertNotIn("| code-reviewer | haiku |", skill)
         usage = run("manifest.py").stdout
         for command in set(re.findall(r'manifest\.py" (\w+)', skill)):
             self.assertIn(f"manifest.py {command} ", usage, command)
@@ -2078,6 +2158,7 @@ class UsageReport(TempProject):
         reviewer = rows["code-reviewer"]
         self.assertEqual((reviewer["starts"], reviewer["requests"], reviewer["output_tokens"]), (2, 2, 60))
         self.assertEqual(reviewer["start_tokens_median"], 3002)
+        self.assertEqual((main["largest_prompt"], main["requests_over_100k"]), (1105, 0))
         self.assertEqual(rows["unnamed agent"]["starts"], 1)
         self.assertEqual(data["agents"][0]["agent"], "main session")
         self.assertAlmostEqual(sum(a["share"] for a in data["agents"]), 1.0, places=2)
@@ -2092,6 +2173,14 @@ class UsageReport(TempProject):
         self.assertIn("code-reviewer", text)
         self.assertIn("not a price", text)
         self.assertEqual(tree(self.root), before)
+
+    def test_long_prompts_are_counted_with_what_came_from_the_cache(self):
+        at, above = ({"input_tokens": 1, "cache_read_input_tokens": n, "output_tokens": 1} for n in (99_999, 100_000))
+        fixtures.write(self.logs, "dddd4444.jsonl", self.line("a", at) + "\n" + self.line("b", above) + "\n")
+        row = self.report("--session", "dddd")["agents"][0]
+        self.assertEqual((row["largest_prompt"], row["requests_over_100k"], row["requests"]), (100_001, 1, 2))
+        text = run("usage_report.py", self.root, "--logs", self.logs, "--session", "dddd").stdout
+        self.assertRegex(text, r"main session +1 +100,000 +100,001 +50%")
 
     def test_sessions_are_picked_by_id_and_by_count(self):
         import os
@@ -2277,7 +2366,7 @@ class AgentModels(TempProject):
         import datetime
         import agent_models
         temp = {"TMPDIR": str(self.root), "TEMP": str(self.root), "TMP": str(self.root)}
-        first = self.models("facts", **temp)
+        first = self.models("facts", "--refresh", **temp)
         path = Path(first.stdout.splitlines()[0])
         self.assertIn("not refreshed yet", first.stdout)
         refused = self.models("show", self.root, "--facts", path)
@@ -2291,8 +2380,12 @@ class AgentModels(TempProject):
         self.assertTrue(shown["facts_live"])
         self.assertEqual(shown["models"]["opus"]["alias_gives"], "claude-opus-6")
         again = self.models("facts", **temp)
-        self.assertIn("refreshed earlier today", again.stdout)
+        self.assertIn("recent: checked on", again.stdout)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), facts)
+        self.assertIn("not refreshed yet", self.models("facts", "--refresh", **temp).stdout)
+        asked = json.loads(path.read_text(encoding="utf-8"))
+        self.assertIsNone(asked["checked"])
+        self.assertEqual(asked["models"]["opus"]["id"], "claude-opus-6", "a refresh starts from the newest facts")
         for spoil in (lambda f: f["models"]["opus"].update(id="opus-6; rm"), lambda f: f["models"].pop("haiku"),
                       lambda f: f["models"]["opus"].update(input="cheap"), lambda f: f.pop("effort_levels"),
                       lambda f: f["alias_history"].append({"alias": "opus", "since": "new", "id": "claude-opus-6"})):
@@ -2325,20 +2418,87 @@ class AgentModels(TempProject):
             r"^### ([a-z-]+)[^\n]*\n\n\| Setting.*?\| model \| `(\w+)`.*?\| effort \| `(\w+)`", catalog, flags=re.M | re.S)}
         found.update({m.group(1).replace("<repo>-", ""): f"{m.group(2)}/{m.group(3)}" for m in re.finditer(
             r"^\| `([<>\w-]+)` \| `(\w+)` \| `(\w+)` \|", catalog, flags=re.M)})
-        self.assertEqual(found, {role: r["advice"] for role, r in data["roles"].items()})
+        self.assertEqual(found, {role: r["advice"] for role, r in data["roles"].items() if r.get("generated", True)})
+        self.assertEqual({role for role, r in data["roles"].items() if not r.get("generated", True)},
+                         {"change-reviewer", "test-runner", "code-explorer"})
+
+    def test_facts_of_a_few_days_old_are_recent(self):
+        import datetime
+        import agent_models
+        today = datetime.date(2026, 12, 22)
+        for checked, expected in (("2026-12-22", True), ("2026-12-19", True), ("2026-12-18", False),
+                                  ("2026-12-23", True), ("2027-12-22", False), (None, False), ("soon", False)):
+            self.assertEqual(agent_models.recent(checked, today), expected, checked)
+
+    def hand_built(self, *names, folder: str = "h") -> Path:
+        for name in names:
+            fixtures.write(self.root / folder, f".claude/agents/{name}.md",
+                           f"---\nname: {name}\ndescription: Works on one part.\nmodel: opus\neffort: max\n---\n\nHi.\n")
+        return self.root / folder
+
+    def test_common_role_words_give_a_guess_and_a_double_meaning_gives_none(self):
+        import agent_models
+        roles = agent_models.load_knowledge()["roles"]
+        for name, role, basis in (("acme-architect", "planner", "guess"), ("acme-developer", "implementer", "guess"),
+                                  ("acme-security", "security-dependency-checker", "guess"),
+                                  ("acme-security-reviewer", "security-dependency-checker", "guess"),
+                                  ("acme-performance", "performance-reviewer", "guess"),
+                                  ("acme-code-reviewer", "code-reviewer", "name"), ("planner", "planner", "name"),
+                                  ("odd-one", None, None), ("contester", None, None)):
+            match = agent_models.match_role(name, roles)
+            self.assertEqual((match["role"], match["basis"], match["candidates"]), (role, basis, []), name)
+        for name, both in (("acme-tester", ["test-writer", "test-runner"]),
+                           ("acme-reviewer", ["code-reviewer", "change-reviewer"])):
+            match = agent_models.match_role(name, roles)
+            self.assertEqual((match["role"], match["candidates"]), (None, both), name)
+        self.assertEqual(agent_models.match_role("acme-tester", roles, {"acme-tester": "test-runner"})["basis"], "passed")
+
+    def test_a_passed_role_fills_the_table_and_the_profile(self):
+        root = self.hand_built("acme-architect", "acme-tester", "acme-code-reviewer")
+        shown = self.models("show", root, "--role", "acme-tester=test-runner").stdout
+        self.assertRegex(shown, r"acme-architect +opus/max +\S+ +opus/high \?")
+        self.assertRegex(shown, r"acme-tester +opus/max +\S+ +haiku/high ")
+        self.assertIn("code-reviewer, by its name only", shown)
+        self.assertIn("which role?", self.models("show", root).stdout)
+        before = tree(root)
+        dry = self.models("set", root, "--profile", "cheaper", "--role", "acme-tester=test-runner", "--dry-run").stdout
+        self.assertIn("acme-tester: opus/max -> haiku/medium", dry)
+        self.assertNotIn("acme-architect:", dry)
+        self.assertIn("Skipped, role unknown or a guess: acme-architect.", dry)
+        for wrong in ("nobody=planner", "acme-tester=boss"):
+            self.assertEqual(self.models("show", root, "--role", wrong).returncode, 1, wrong)
+        self.assertEqual(self.models("show", root, "--role").returncode, 2)
+        self.assertEqual(tree(root), before)
+
+    def test_a_choice_without_a_manifest_is_named_or_remembered(self):
+        root = self.hand_built("acme-tester")
+        manifest = root / ".claude" / "generate-project-agents.json"
+        self.assertIn("Not stored as your choice", self.models("set", root, "acme-tester=sonnet/low").stdout)
+        self.assertFalse(manifest.exists())
+        dry = self.models("set", root, "acme-tester=haiku/high", "--remember", "--dry-run").stdout
+        self.assertIn("Would create .claude/generate-project-agents.json", dry)
+        self.assertFalse(manifest.exists())
+        # the choice equals the advice of the role, and is still the user's: the agent is hand-built
+        done = self.models("set", root, "acme-tester=haiku/high", "--role", "acme-tester=test-runner", "--remember")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        check = manifest_check(root)
+        self.assertEqual(check["decisions"]["overrides"], {"acme-tester": {"model": "haiku", "effort": "high"}})
+        self.assertEqual((check["team_state"], check["adopted"], check["unchanged"]), ("unmanaged", [], []))
+        self.assertIn("chosen:", self.models("show", root).stdout)
 
     def test_the_skill_names_only_what_exists(self):
         import re
         skill = (PLUGIN / "skills" / "choose-models" / "SKILL.md").read_text(encoding="utf-8")
         for script in set(re.findall(r"<scripts>/(\w+\.py)", skill)):
             self.assertTrue((SCRIPTS / script).is_file(), script)
-        for flag in set(re.findall(r"(--(?:facts|profile|dry-run))", skill)):
+        for flag in set(re.findall(r"(--(?:facts|profile|dry-run|role|remember|refresh))\b", skill)):
             self.assertIn(flag, self.models().stdout)
         facts = json.loads((PLUGIN / "skills/choose-models/references/models.json").read_text(encoding="utf-8"))["facts"]
         for key in ("models", "retired", "deprecated", "alias_history", "other_providers", "effort_levels", "sources"):
             self.assertIn(f"`{key}`", skill)
             self.assertIn(key, facts)
-        for needle in ("When Python is missing", "on every run", "Nothing is written before", "AskUserQuestion"):
+        for needle in ("When Python is missing", "at most three days old", "Nothing is written before", "AskUserQuestion",
+                       "--remember", "a new model is out"):
             self.assertIn(needle, skill)
 
 

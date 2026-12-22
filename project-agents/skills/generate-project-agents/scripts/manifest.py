@@ -26,13 +26,16 @@ Usage:
 
 Settings: report_dir (default docs/agents), report_pattern (a full path pattern with <agent>, <subject>,
 <date> and optionally <version>, for a project with its own report convention), language (en, nl, ...),
-versioning (semver | project), team_mode (generated | adopted | alongside), changelog (the project's own),
+versioning (semver | project), team_mode (generated | adopted | alongside | audit-only: the user keeps a
+hand-built team as it is, so a later run offers an audit and does not ask again), changelog (the project's own),
 feedback (ask | never: whether a run may offer to send feedback to the plugin's maintainer),
 helper_model (opus | sonnet | haiku | fable: the model the skill passes when it delegates an audit, edits
 or improve task to the helper; without it the helper runs on its own model),
 update_notice (on | never: whether a session start may say that the team is older than the plugin).
 
-The manifest lives at ROOT/.claude/generate-project-agents.json and is meant to be committed. It keeps
+The manifest lives at ROOT/.claude/generate-project-agents.json and is meant to be committed. In a project
+with a hand-built team it can hold settings and decisions alone: no file is registered then, and team_state
+stays `unmanaged`. It keeps
 team_version: the plugin version the team was generated with or last upgraded to. The first record of a
 team sets it and `upgraded` moves it; no other command touches it.
 Hashes ignore line-ending differences (CRLF vs LF). Paths may be given in any shell style.
@@ -54,7 +57,7 @@ from claude_md_block import BEGIN, END, problems as block_problems, read as read
 
 MANIFEST = Path(".claude") / "generate-project-agents.json"
 VERSION = 5
-SKILL_VERSION = "1.12.0"   # fallback; the plugin manifest is the source of truth
+SKILL_VERSION = "1.13.0"   # fallback; the plugin manifest is the source of truth
 CHANGELOG = Path(__file__).resolve().parents[3] / "CHANGELOG.md"
 
 
@@ -84,7 +87,8 @@ SETTING_VALUES = {
     "report_pattern": None,
     "language": None,
     "versioning": {"semver", "project"},
-    "team_mode": {"generated", "adopted", "alongside"},
+    # audit-only: counts only while the team is `unmanaged`; adopting it or adding agents replaces the choice
+    "team_mode": {"generated", "adopted", "alongside", "audit-only"},
     "changelog": None,
     "feedback": {"ask", "never"},   # never: don't offer to send feedback to the plugin's maintainer
     # a model alias for the helper's read-and-report tasks; a delegation takes an alias, not a full model id
@@ -267,7 +271,7 @@ def adopt(root: Path, specs: list[str]) -> int:
     if not adopted:
         print("Nothing to adopt.")
         return 1
-    if "team_mode" not in data["settings"]:
+    if data["settings"].get("team_mode") in (None, "audit-only"):
         has_generated = any(p.startswith(".claude/agents/") for p in data["files"])
         data["settings"]["team_mode"] = "alongside" if has_generated else "adopted"
     save(root, data)
@@ -506,7 +510,11 @@ def setting(root: Path, args: list[str]) -> int:
         settings[key] = value
     settings.setdefault("report_dir", DEFAULT_REPORT_DIR)
     if args:
+        created = not (root / MANIFEST).exists()
         save(root, data)
+        if created:
+            print(f"note: created {MANIFEST.as_posix()}; it holds your settings only and registers no file",
+                  file=sys.stderr)
     print(json.dumps(settings, indent=2))
     return 0
 

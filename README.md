@@ -120,7 +120,7 @@ you type them.
 |---|---|---|
 | `/project-agents:generate-project-agents` | "Set up an agent team for this project" | Scans the project, proposes a team, and after your approval writes the agents, the block in `CLAUDE.md` and the `<project>-workflow` skill |
 | `/project-agents:generate-project-agents` (again) | "Refresh the agent team" | Follows changes in your codebase: new roles, stale commands, agents that are no longer needed. Shows only the differences |
-| `/project-agents:generate-project-agents` on a hand-built team | "Audit the agent team of this project" | Asks first: audit only, adopt, add missing roles, or replace. Audit only writes one report and nothing else |
+| `/project-agents:generate-project-agents` on a hand-built team | "Audit the agent team of this project" | Asks first: audit only, adopt, add missing roles, or replace. Audit only writes one report, and asks whether to remember that choice |
 | `/project-agents:improve-agents` | "Improve the agents of this project" | After a plugin update: brings your team to the new version and checks what it costs in tokens. Shows findings `I1`, `I2` … with a diff |
 | `/project-agents:improve-agents` (retro) | "Run a retro on this session" | After a finished task: what went well and wrong, whether earlier changes worked, and at most five proposed changes to the agents. Works on a hand-built team too |
 | `/project-agents:streamline-agents` | "Make the agents of this project start lighter" | Measures what every agent start loads, and guides you step by step through moving the rules agents need into skills per role. One agent is converted and checked first |
@@ -215,14 +215,14 @@ frequent, read-only work gets a fast model; the planner, which decides what ever
 
 | Role | Model | Effort | Turn limit | Report level |
 |---|---|---|---|---|
-| `planner` | opus | high | 30 | always |
+| `planner` | opus | high | 50 (80 in a workspace) | always |
 | `code-reviewer` | haiku | medium | 15 | on-findings |
 | `security-dependency-checker` | sonnet | medium | 15 | on-findings |
 | `performance-reviewer` | sonnet | medium | 15 | on-findings |
 | `test-writer` | sonnet | medium | none | on-findings |
 | `<repo>-implementer`, `api-contract-keeper` | sonnet | medium | none | on-findings |
 | `migration-specialist` | sonnet | high | none | on-findings |
-| `error-investigator` | sonnet | high | 30 | always |
+| `error-investigator` | sonnet | high | 50 (80 in a workspace) | always |
 | `docs-writer` | haiku | medium | none | on-findings |
 
 You can change any of it in the proposal, or later with `choose-models` (next section); the choice is stored and
@@ -238,8 +238,8 @@ comments, formatting or docs-only changes. The security checker runs when a depe
 when security-sensitive code is touched, or when the reviewer escalates. The workflow skill runs the code reviewer
 first and other reviewers only when their trigger matches, and runs no agent at all for a trivial change.
 
-**What the helper costs.** The plugin's own helper agent does the reading and writing of a run, on the most capable
-model. For generating a team that is where the quality comes from. An audit, the edits for approved findings and an
+**What the helper costs.** The plugin's own helper agent does the reading and writing of a run, on `opus`
+at medium effort. For generating a team that is where the quality comes from. An audit, the edits for approved findings and an
 `improve-agents` run are read-and-report work, and you can run them cheaper: say so in the session ("run the audit on
 sonnet"), or store it for the project:
 
@@ -247,8 +247,10 @@ sonnet"), or store it for the project:
 python project-agents/skills/generate-project-agents/scripts/manifest.py setting . helper_model=sonnet
 ```
 
-The setting lives in the project's manifest, so a plugin update leaves it alone. An audit-only run writes no
-manifest; there you say it in the session. A cheaper model costs less per run and may miss findings or weigh them
+The setting lives in the project's manifest, so a plugin update leaves it alone. In a project without one, this command
+creates it with that setting only, or you say it in the session. `opus` is the newest Opus your Claude Code version
+knows. Need another version, for example because the newest one asks for data retention? Set
+`ANTHROPIC_DEFAULT_OPUS_MODEL`; that moves every use of the alias, not only the helper's. A cheaper model costs less per run and may miss findings or weigh them
 less well; the edits task loses least. Don't edit the helper's file in the plugin cache: an update overwrites it.
 
 **What agents return.** About ten lines: the verdict, counts, and at most five findings with `file:line`. The
@@ -271,15 +273,16 @@ python project-agents/skills/generate-project-agents/scripts/usage_report.py . -
 
 ```text
 Token use of 3 sessions in C:/work/parcel-tracker, 2026-12-18 to 2026-12-21
-  Agent          Starts  Start size   Input  Cache write  Cache read   Output  Share  Model
-  main session        3      41,200   1,204      310,455   6,120,300   58,300    71%  claude-opus-5-5
-  planner             3      18,900     310       61,200     240,100   21,700    19%  claude-opus-5-5
-  code-reviewer       7      12,400     140       88,300     410,900    9,800     8%  claude-haiku-5-5
-  test-writer         2      13,100      96       27,000     150,200    6,100     2%  claude-sonnet-5-5
+  Agent          Starts  Start size  Largest  >100K   Input  Cache write  Cache read   Output  Share  Model
+  main session        3      41,200  128,400    22%   1,204      310,455   6,120,300   58,300    71%  claude-opus-5-5
+  planner             3      18,900   46,700     0%     310       61,200     240,100   21,700    19%  claude-opus-5-5
+  code-reviewer       7      12,400   31,500     0%     140       88,300     410,900    9,800     8%  claude-haiku-5-5
+  test-writer         2      13,100   38,200     0%      96       27,000     150,200    6,100     2%  claude-sonnet-5-5
 ```
 
-`Starts` is how often an agent ran; `Start size` is what one start loads before the agent does anything. Run it
-before and after a change to see what the change did. It reads only numbers and names from the logs, never a prompt
+`Starts` is how often an agent ran; `Start size` is what one start loads before the agent does anything. `Largest` is
+the longest prompt of a single request, and `>100K` the share of requests above 100,000 tokens, where some models
+(Haiku) cost more per token. Run it before and after a change to see what the change did. It reads only numbers and names from the logs, never a prompt
 or an answer, and sends nothing anywhere. The numbers are token counts, not a bill, and the log format is internal
 to Claude Code: when a release changes it, the script says it could not read the logs, and `/usage` is the source.
 `improve-agents` runs this for you.
@@ -289,15 +292,21 @@ to Claude Code: when a release changes it, the script says it could not read the
 Ask "Choose the models of my agents", or run `/project-agents:choose-models`. It works on a generated team and on a
 hand-built one.
 
-1. **Look up.** Every run reads the current models, prices and effort advice from Anthropic's documentation. If that
-   fails, it uses the facts the plugin came with and tells you their date.
+1. **Look up.** It uses model facts (models, prices, effort advice) of at most three days old and names their date.
+   Older facts, or any when you ask for it, are refreshed from Anthropic's documentation. If that fails, it uses the
+   facts it has and tells you their date.
 2. **Show.** One table: what each agent runs on today, the advice, and why. An alias such as `opus` moves along with
    new releases, but which version it gives depends on your Claude Code version; the skill says when an update is all
    you need. It also names settings that would overrule your choice.
 3. **Choose.** Follow the advice, only move to the newest versions, make the whole team cheaper or stronger, or
    choose per agent. Each option says what you get and what it costs you.
 4. **Write.** After your yes it changes the agent files, the model column in `CLAUDE.md` and the workflow skill
-   together, and stores your choice so later runs keep it.
+   together, and stores your choice so later runs keep it. In a project without a manifest it asks first whether it
+   may add a small file for that.
+
+On a hand-built team the role comes from an agent's name (`-architect`, `-developer`, `-security`), so it is a guess
+that Claude checks against the description. A name that fits two roles, such as `-tester` or `-reviewer`, gets advice
+only once the role is clear.
 
 The model facts are Anthropic's; the advice per role is this plugin's own judgment. Your project is not part of any
 request: only public documentation pages are read.
@@ -386,7 +395,7 @@ anything and asks one question:
 
 | Answer | What happens | What is written |
 |---|---|---|
-| **Audit only** | The team is checked against the codebase and the project's own rules | One file: the audit report |
+| **Audit only** | The team is checked against the codebase and the project's own rules | One file: the audit report. If you agree, also a small file that remembers this choice |
 | **Adopt** | The existing files are registered as yours; CLAUDE.md gets a routing table | The manifest and one marked block in CLAUDE.md |
 | **Add missing roles alongside** | Only roles the team lacks are proposed | New agents, after your approval |
 | **Replace with a generated team** | The normal flow; old files are retired one by one with your approval | Everything the normal flow writes |
@@ -409,7 +418,10 @@ anything and asks one question:
 - A saving in size is stated as a count of characters before and after, or marked as an estimate.
 - It never reports that your agents differ from the generator's format, and it doesn't count a team's size against
   it.
-- It creates exactly one file, the report. Nothing under `.claude/`, nothing in CLAUDE.md, no manifest.
+- It creates exactly one file, the report. Nothing under `.claude/`, nothing in CLAUDE.md.
+- Afterwards it asks once whether to remember that you keep the team as it is. On yes it adds
+  `.claude/generate-project-agents.json` with that setting only, and the next run skips the question. On no, the
+  question comes back.
 - A second audit of the same team reads the first report: it says per earlier finding whether it was applied, partly
   applied, still open or declined, and numbers its new findings after the last earlier id.
 

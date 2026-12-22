@@ -2,22 +2,29 @@
 """Show and change the model and effort of a project's agents. The choose-models skill runs it.
 
 Usage:
-    python agent_models.py show [ROOT] [--facts FILE] [--claude-version X.Y.Z] [--json]
+    python agent_models.py show [ROOT] [--role NAME=ROLE ...] [--facts FILE] [--claude-version X.Y.Z] [--json]
                                             # per agent: what is set, which model that is today, the advice with
                                             #   a cheaper and a stronger step, and what stands in the way
-    python agent_models.py facts            # a working copy of the bundled model facts in the temp folder, for the
-                                            #   skill to update from the live documentation. The copy has no date
-                                            #   and is refused until it gets one; a copy of today is reused
+    python agent_models.py facts [--refresh]
+                                            # a working copy of the model facts in the temp folder. Facts of at most
+                                            #   3 days old are used as they are. Older ones, or any with --refresh,
+                                            #   lose their date: the skill updates them from the live documentation,
+                                            #   and the copy is refused until it has a date again
     python agent_models.py set [ROOT] NAME=MODEL/EFFORT [...] [--profile advice|cheaper|stronger]
-                               [--facts FILE] [--dry-run]
+                               [--role NAME=ROLE ...] [--remember] [--facts FILE] [--dry-run]
                                             # NAME=MODEL or NAME=/EFFORT changes one of the two. --profile fills in
                                             #   every agent with a known role; a NAME=... next to it wins, and
-                                            #   NAME=keep leaves that agent alone
+                                            #   NAME=keep leaves that agent alone. --remember stores the choice
+                                            #   in a project without a manifest: it creates one with decisions only
+
+A role comes from the agent's name: a full role name counts, a common word such as `architect` is a guess, and a word
+that fits two roles (`tester`, `reviewer`) gives no advice. --role settles it. --profile skips a guess.
 
 `set` changes everything that has to agree in one go: the frontmatter of the agent, its version (a model is a
 major step, effort alone a minor one), the model column in the managed block of CLAUDE.md and in the workflow
 skill, and the manifest (the choice under decisions.overrides, or no override when it equals the advice). A file
-the user edited by hand keeps that state. A hand-built agent gets only its two frontmatter lines changed. Nothing
+the user edited by hand keeps that state. A hand-built agent gets only its two frontmatter lines changed, and its
+choice is always stored as an override: this plugin has no default of its own for it. Nothing
 is written unless every choice is valid; --dry-run prints the diff.
 
 MODEL is an alias (haiku, sonnet, opus, fable), which follows new releases, or a full id such as claude-opus-5-6,
@@ -37,13 +44,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manifest as manifest_mod  # noqa: E402
-from _paths import norm_path, temp_file, utf8_stdio  # noqa: E402
+from _paths import claude_code_version, norm_path, temp_file, utf8_stdio  # noqa: E402
 from claude_md_block import BEGIN, END, problems as block_problems  # noqa: E402
 
 KNOWLEDGE = Path(__file__).resolve().parents[2] / "choose-models" / "references" / "models.json"
 ALIASES = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PROFILES = ("advice", "cheaper", "stronger")
+RECENT_DAYS = 3     # facts this young are used as they are; a refresh reads three long pages
 ID_RE = re.compile(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)")
 FULL_ID_RE = re.compile(r"^claude-[a-z0-9][a-z0-9.@-]*(\[1m\])?$")
 ROW_RE = re.compile(r"^(\|\s*`([a-z0-9][a-z0-9-]*)`\s*\|.*\|)([^|\n]*)(\|[ \t]*)$", re.M)
@@ -71,7 +79,7 @@ def parse_id(model) -> tuple | None:
 
 def load_knowledge(facts_file: Path | None = None) -> dict:
     data = json.loads(KNOWLEDGE.read_text(encoding="utf-8"))
-    data["live"] = False
+    data["live"], data["bundled"] = False, facts_file is None
     if facts_file is not None:
         try:
             facts = json.loads(facts_file.read_text(encoding="utf-8"))
@@ -140,12 +148,45 @@ def listed(ids: list, model_id) -> bool:
     return parse_id(model_id) in [parse_id(i) for i in ids]
 
 
-def role_of(name: str, roles: dict) -> str | None:
-    """The catalog role behind an agent's name: the name itself, or the name with a repo or stack in front."""
+def recent(checked, today: _dt.date | None = None) -> bool:
+    """Facts of at most RECENT_DAYS old. A date of tomorrow is a time zone; one further ahead is a mistake."""
+    try:
+        age = ((today or _dt.date.today()) - _dt.date.fromisoformat(str(checked))).days
+    except ValueError:
+        return False
+    return -1 <= age <= RECENT_DAYS
+
+
+def match_role(name: str, roles: dict, passed: dict | None = None) -> dict:
+    """The role behind an agent's name, and how sure that is. `basis`: passed (the session said so), name (the
+    full role name, alone or with a repo or stack in front), guess (a common word that fits one role) or None.
+    `candidates`: the roles a word fits when it fits several; no role is picked then."""
+    if passed and name in passed:
+        return {"role": passed[name], "basis": "passed", "candidates": []}
+    fits = lambda word: name == word or name.endswith("-" + word)     # noqa: E731
     for role in sorted(roles, key=len, reverse=True):
-        if name == role or name.endswith("-" + role):
-            return role
-    return None
+        if fits(role):
+            return {"role": role, "basis": "name", "candidates": []}
+    words = sorted({w for r in roles.values() for w in r.get("words", []) if fits(w)}, key=len, reverse=True)
+    found = [role for role, r in roles.items() if words and words[0] in r.get("words", [])]
+    if len(found) == 1:
+        return {"role": found[0], "basis": "guess", "candidates": []}
+    return {"role": None, "basis": None, "candidates": found}
+
+
+def parse_roles(args: list[str], names, roles: dict) -> dict:
+    passed, wrong = {}, []
+    for arg in args:
+        name, _, role = arg.partition("=")
+        if name not in names:
+            wrong.append(f"--role: there is no agent '{name}' here (known: {', '.join(sorted(names)) or 'none'})")
+        elif role not in roles:
+            wrong.append(f"--role: '{role}' is no role (known: {', '.join(roles)})")
+        else:
+            passed[name] = role
+    if wrong:
+        raise Problem("\n".join(wrong))
+    return passed
 
 
 def split_choice(choice: str) -> tuple:
@@ -154,16 +195,6 @@ def split_choice(choice: str) -> tuple:
 
 
 # ---------------------------------------------------------------- this machine
-
-def claude_code_version(given: str | None = None) -> str | None:
-    """The version of the session that runs this script. `claude --version` can be another installation: an
-    editor extension brings its own."""
-    if given:
-        return given
-    m = re.search(r"claude-code_(\d+)-(\d+)-(\d+)", os.environ.get("AI_AGENT", ""))
-    m = m or re.search(r"claude-code-(\d+)\.(\d+)\.(\d+)", os.environ.get("CLAUDE_CODE_EXECPATH", ""))
-    return ".".join(m.groups()) if m else None
-
 
 def surroundings(root: Path) -> dict:
     """The settings that decide which model an agent really runs on, by name. Nothing else is read out."""
@@ -287,13 +318,15 @@ def agent_details(root: Path) -> list[dict]:
     return details
 
 
-def collect(root: Path, knowledge: dict, version: str | None) -> dict:
+def collect(root: Path, knowledge: dict, version: str | None, role_args: list[str] = ()) -> dict:
     facts, roles = knowledge["facts"], knowledge["roles"]
     around = surroundings(root)
     data = manifest_mod.load(root)
-    agents = []
-    for a in agent_details(root):
-        role, model = role_of(a["name"], roles), a["model"]
+    agents, details = [], agent_details(root)
+    passed = parse_roles(role_args, {a["name"] for a in details}, roles)
+    for a in details:
+        match, model = match_role(a["name"], roles, passed), a["model"]
+        role = match["role"]
         runs_as, why = (model, "fixed version")
         if model in ALIASES:
             runs_as, why = alias_target(model, facts, version, around)
@@ -301,7 +334,8 @@ def collect(root: Path, knowledge: dict, version: str | None) -> dict:
             runs_as, why = None, "the session's model"
         entry = {"name": a["name"], "file": a["file"], "generated": a["generated"], "version": a["version"],
                  "description": a["description"], "model": model, "effort": a["effort"], "runs_as": runs_as,
-                 "runs_as_reason": why, "role": role, "advice": roles[role] if role else None,
+                 "runs_as_reason": why, "role": role, "role_basis": match["basis"],
+                 "role_candidates": match["candidates"], "advice": roles[role] if role else None,
                  "own_choice": {k: v for k, v in data["decisions"]["overrides"].get(a["name"], {}).items()
                                 if k in ("model", "effort")}}
         entry["follows_advice"] = bool(role) and (model, a["effort"]) == split_choice(roles[role]["advice"])
@@ -322,7 +356,8 @@ def collect(root: Path, knowledge: dict, version: str | None) -> dict:
                        f"in every agent file ({env['CLAUDE_CODE_EFFORT_LEVEL'][1]})")
     general += [f"{label} could not be read, so a setting in it may be missed here" for label in around["unreadable"]]
     return {"root": root.resolve().as_posix(), "team_state": manifest_mod.team_state(root, data),
-            "facts_checked": facts["checked"], "facts_live": knowledge["live"], "claude_code": version,
+            "facts_checked": facts["checked"], "facts_live": knowledge["live"], "facts_bundled": knowledge["bundled"],
+            "roles": list(roles), "claude_code": version,
             "provider": around["provider"] or "Anthropic API (or a gateway)", "models": models, "agents": agents,
             "notes": general}
 
@@ -337,7 +372,8 @@ def table(rows: list[tuple]) -> list[str]:
 
 
 def render(d: dict) -> str:
-    source = "read from the documentation today" if d["facts_live"] else "from the plugin, not refreshed in this run"
+    source = ("checked today" if d["facts_live"] else "from the plugin, not refreshed in this run" if d["facts_bundled"]
+              else "checked earlier, recent enough to use")
     out = [f"Model facts of {d['facts_checked']} ({source}). Claude Code: {d['claude_code'] or 'version unknown'}. "
            f"Provider: {d['provider']}.", "", "Models (price in dollars per million tokens, input / output)"]
     out += table([("Alias", "Newest", "The alias gives you", "Price", "Good for")] + [
@@ -348,14 +384,27 @@ def render(d: dict) -> str:
         return "\n".join(out + ["  none: there is no team here yet"])
     rows = [("Agent", "Now", "Runs on", "Advice", "Cheaper", "Stronger")]
     for a in d["agents"]:
-        r = a["advice"] or {}
+        r, unsure = a["advice"] or {}, " ?" if a["role_basis"] == "guess" else ""
         rows.append((a["name"], f"{a['model'] or '-'}/{a['effort'] or '-'}", a["runs_as"] or a["runs_as_reason"],
-                     ("= now" if a["follows_advice"] else r["advice"]) if r else "no known role",
+                     ("= now" if a["follows_advice"] else r["advice"]) + unsure if r
+                     else "which role?" if a["role_candidates"] else "no known role",
                      r.get("cheaper") or "-", r.get("stronger") or "-"))
     out += table(rows)
+    if any(a["role_basis"] == "guess" for a in d["agents"]):
+        out.append("  ?: the role is a guess from one word of the name. Compare it with the description first.")
+    if any(not a["role"] or a["role_basis"] == "guess" for a in d["agents"]):
+        out.append(f"  Settle a role with --role <agent>=<role>. Roles: {', '.join(d['roles'])}")
     for a in d["agents"]:
         r = a["advice"]
         lines = [f"note:     {n}" for n in a["notes"]]
+        if a["role_basis"] == "guess":
+            lines.append(f"role:     {a['role']}? (a guess; --profile skips this agent until --role confirms it)")
+        elif a["role_basis"] == "name" and not a["generated"]:
+            lines.append(f"role:     {a['role']}, by its name only: the agent is hand-built and its job may be wider")
+        elif a["role_candidates"]:
+            lines.append(f"role:     {' or '.join(a['role_candidates'])}? The name fits each; the description decides")
+        if not a["generated"]:
+            lines.append(f"about:    {a['description'][:200]}")
         if a["own_choice"]:
             lines.append("chosen:   " + " ".join(f"{k}={v}" for k, v in sorted(a["own_choice"].items()))
                          + " (an earlier choice of the user)")
@@ -363,8 +412,6 @@ def render(d: dict) -> str:
             lines += [f"advice:   {r['advice']}. {r['why']}",
                       f"cheaper:  {r['cheaper'] or 'none'}. {r['cheaper_why']}",
                       f"stronger: {r['stronger'] or 'none'}. {r['stronger_why']}"]
-        else:
-            lines.append(f"about:    {a['description'][:200]}")
         out += ["", a["name"]] + ["  " + line for line in lines]
     if d["notes"]:
         out += ["", "Settings that overrule a choice"] + [f"  - {n}" for n in d["notes"]]
@@ -406,12 +453,13 @@ def with_table(text: str, new_models: dict) -> str:
     return ROW_RE.sub(cell, text)
 
 
-def parse_choices(args: list[str], profile: str | None, agents: dict, knowledge: dict) -> dict:
+def parse_choices(args: list[str], profile: str | None, agents: dict, knowledge: dict, passed: dict) -> dict:
     """name -> (model or None, effort or None); None leaves that field as it is."""
     facts, roles, choices, keep, wrong = knowledge["facts"], knowledge["roles"], {}, set(), []
     if profile:
         for name in agents:
-            role = role_of(name, roles)
+            match = match_role(name, roles, passed)
+            role = match["role"] if match["basis"] != "guess" else None
             choice = roles[role]["advice" if profile == "advice" else profile] if role else None
             if choice or role:
                 choices[name] = split_choice(choice or roles[role]["advice"])
@@ -440,17 +488,21 @@ def parse_choices(args: list[str], profile: str | None, agents: dict, knowledge:
     return {n: c for n, c in choices.items() if n not in keep}
 
 
-def apply(root: Path, args: list[str], profile: str | None, knowledge: dict, version: str | None, dry: bool) -> int:
+def apply(root: Path, args: list[str], profile: str | None, knowledge: dict, version: str | None, dry: bool,
+          role_args: list[str] = (), remember: bool = False) -> int:
     facts, roles = knowledge["facts"], knowledge["roles"]
     agents: dict = {}
     for a in agent_details(root):
         if a["name"] in agents:
             raise Problem(f"two agent files carry the name '{a['name']}': {agents[a['name']]['file']} and {a['file']}")
         agents[a["name"]] = a
-    choices = parse_choices(args, profile, agents, knowledge)
+    passed = parse_roles(role_args, agents, roles)
+    choices = parse_choices(args, profile, agents, knowledge, passed)
     if not choices:
-        raise Problem("nothing to set: name at least one agent, or pass --profile")
-    has_manifest = (root / manifest_mod.MANIFEST).is_file()
+        raise Problem("nothing to set: name at least one agent, or pass --profile (it skips an agent whose role is "
+                      "unknown or a guess; --role settles that)")
+    created = remember and not (root / manifest_mod.MANIFEST).is_file()
+    has_manifest = created or (root / manifest_mod.MANIFEST).is_file()
     data, around = manifest_mod.load(root), surroundings(root)
     recorded, blocks = data["files"], data["blocks"]
     changes: dict = {}      # path -> (old text, new text, newline)
@@ -464,10 +516,10 @@ def apply(root: Path, args: list[str], profile: str | None, knowledge: dict, ver
         label = f"{old[0] or '-'}/{old[1] or '-'} -> {new[0] or '-'}/{new[1] or '-'}"
         # the choice is stored even when the file has it already: the user confirmed it just now
         if has_manifest:
-            role = role_of(name, roles)
+            role = match_role(name, roles, passed)["role"]
             before = dict(overrides.get(name, {}))
             mine = {k: v for k, v in before.items() if k not in ("model", "effort")}
-            if not role or new != split_choice(roles[role]["advice"]):
+            if not a["generated"] or not role or new != split_choice(roles[role]["advice"]):
                 mine.update({k: v for k, v in zip(("model", "effort"), new) if v})
             if mine != before:
                 decided = True
@@ -549,6 +601,17 @@ def apply(root: Path, args: list[str], profile: str | None, knowledge: dict, ver
         where = data["settings"].get("changelog")
         print(f"Hand-built, no version step taken: {', '.join(hand_built)}. If this project versions its agents, raise "
               f"the version by its own scheme{' and in ' + where if where else ''}.")
+    if created:
+        print(f"{'Would create' if dry else 'Created'} {manifest_mod.MANIFEST.as_posix()}: it holds these choices, and "
+              f"registers no file.")
+    elif not has_manifest:
+        print("Not stored as your choice: this project has no manifest, so a later run can advise against it again. "
+              "--remember stores it.")
+    named = {arg.partition("=")[0] for arg in args}
+    skipped = [n for n in agents if n not in choices and n not in named and match_role(n, roles, passed)["basis"]
+               in (None, "guess")]
+    if profile and skipped:
+        print(f"Skipped, role unknown or a guess: {', '.join(sorted(skipped))}. Pass --role <agent>=<role>.")
     for n in notes:
         print(f"note: {n}")
     if dry:
@@ -562,7 +625,14 @@ def main(argv: list[str]) -> int:
     if not argv or argv[0] not in ("show", "facts", "set") or "-h" in argv or "--help" in argv:
         print(__doc__)
         return 0 if "-h" in argv or "--help" in argv else 2
-    command, rest, options = argv[0], argv[1:], {}
+    command, rest, options, role_args = argv[0], argv[1:], {}, []
+    while "--role" in rest:
+        i = rest.index("--role")
+        if i + 1 >= len(rest) or "=" not in rest[i + 1] or command == "facts":
+            print("--role needs <agent>=<role>, with show or set")
+            return 2
+        role_args.append(rest[i + 1])
+        rest = rest[:i] + rest[i + 2:]
     for flag in ("--facts", "--claude-version", "--profile"):
         if flag in rest:
             i = rest.index(flag)
@@ -573,7 +643,7 @@ def main(argv: list[str]) -> int:
             rest = rest[:i] + rest[i + 2:]
     flags = {a for a in rest if a.startswith("--")}
     rest = [a for a in rest if a not in flags]
-    if flags - ({"--json"} if command == "show" else {"--dry-run"} if command == "set" else set()):
+    if flags - ({"--json"} if command == "show" else {"--dry-run", "--remember"} if command == "set" else {"--refresh"}):
         print(__doc__)
         return 2
     profile, given = options.get("--profile"), options.get("--claude-version")
@@ -582,17 +652,20 @@ def main(argv: list[str]) -> int:
         return 2
     if command == "facts":
         target = temp_file("model-facts.json")
-        try:
-            fresh = load_knowledge(target)["live"]
+        facts = load_knowledge()["facts"]
+        try:        # an earlier copy counts when it is not older than what the plugin ships with
+            earlier = load_knowledge(target)["facts"]
+            if facts["checked"] <= earlier["checked"] and (recent(earlier["checked"]) or not recent(facts["checked"])):
+                facts = earlier
         except Problem:
-            fresh = False
-        if not fresh:
-            facts = json.loads(KNOWLEDGE.read_text(encoding="utf-8"))["facts"]
-            bundled, facts["checked"] = facts["checked"], None
-            target.write_text(json.dumps(facts, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            pass
+        checked = facts["checked"]
+        usable = recent(checked) and "--refresh" not in flags
+        text = json.dumps(dict(facts, checked=checked if usable else None), indent=2, ensure_ascii=False) + "\n"
+        target.write_text(text, encoding="utf-8")
         print(target.resolve().as_posix())
-        print("refreshed earlier today: use it as it is" if fresh else
-              f"not refreshed yet: the values are those of {bundled}. Update them from 'sources', then set 'checked'")
+        print(f"recent: checked on {checked}, use it as it is. `facts --refresh` starts a refresh" if usable else
+              f"not refreshed yet: the values are those of {checked}. Update them from 'sources', then set 'checked'")
         return 0
     root = norm_path(rest.pop(0)) if rest and "=" not in rest[0] else Path(".")
     if not root.is_dir():
@@ -605,8 +678,9 @@ def main(argv: list[str]) -> int:
         knowledge = load_knowledge(norm_path(options["--facts"]) if "--facts" in options else None)
         version = claude_code_version(given)
         if command == "set":
-            return apply(root, rest, profile, knowledge, version, "--dry-run" in flags)
-        facts = collect(root, knowledge, version)
+            return apply(root, rest, profile, knowledge, version, "--dry-run" in flags, role_args,
+                         "--remember" in flags)
+        facts = collect(root, knowledge, version, role_args)
         print(json.dumps(facts, indent=2, ensure_ascii=False) if "--json" in flags else render(facts))
         return 0
     except Problem as exc:

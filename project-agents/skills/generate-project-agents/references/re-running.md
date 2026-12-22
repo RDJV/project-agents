@@ -18,6 +18,7 @@ Treat a later run as a refresh: scan again, compare with the manifest and the ex
 | `adopted`, `adopted_changed` | Hand-built files registered with `adopt`; some changed since | Leave alone; changes are expected, they are the user's files. An audit is the way to comment on them |
 | `team_state` | `none`, `unmanaged`, `adopted`, `generated` or `mixed` | Decides step 2 |
 | `settings.language`, `settings.report_pattern`, `settings.versioning`, `settings.changelog` | The project's confirmed conventions | Keep using them; don't fall back to this skill's defaults |
+| `settings.team_mode: audit-only` | The user keeps a hand-built team as it is. Counts only while `team_state` is `unmanaged`; the manifest then holds settings and decisions, and no registered file | Skip the standard question and offer an audit; nothing else on this page applies |
 | `settings.feedback` | `never`: the user doesn't want to be asked about feedback for the maintainer | Don't offer it |
 | `settings.helper_model` | The model the user chose for the helper's `audit`, `edits` and `improve` tasks | Pass it as the `model` of those delegations; see "The helper's model" |
 | `decisions.rejected` | The user said no earlier | Don't propose it again unless the codebase changed in a way that makes it clearly relevant; then mention it once |

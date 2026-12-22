@@ -27,7 +27,7 @@ is not a standard a hand-built team falls short of.
 | `team_state` | Meaning | What the skill does |
 |---|---|---|
 | `none` | No agents | The normal flow. Existing skills (`user_owned_skills`) are left alone and checked for overlap with the workflow skill before it is proposed. |
-| `unmanaged` | Agents exist; none was written or registered by this skill | **Stop before building a proposal and ask the standard question.** |
+| `unmanaged` | Agents exist; none was written or registered by this skill | **Stop before building a proposal and ask the standard question.** With `settings.team_mode: audit-only` in the check, the user answered it earlier: don't ask again, offer an audit. |
 | `adopted` | A hand-built team registered with `manifest.py adopt` | Don't ask again. Offer an audit; write only the routing block and what the user asks for. |
 | `generated` | Only agents this skill wrote | The refresh flow (`re-running.md`). |
 | `mixed` | Generated agents next to hand-built ones | The refresh flow for the generated agents; hand-built ones are `user_owned` and stay as they are. |
@@ -40,7 +40,7 @@ use.
 
 | Option | What it does | What it writes |
 |---|---|---|
-| **Audit only** (recommended for a team in use) | Checks the existing team against the codebase and the project's own rules | One file: the audit report. Nothing under `.claude/`, nothing in CLAUDE.md, no manifest. |
+| **Audit only** (recommended for a team in use) | Checks the existing team against the codebase and the project's own rules | One file: the audit report. Nothing under `.claude/`, nothing in CLAUDE.md. Afterwards one question: may the choice be remembered? Only on yes, a small settings file. |
 | **Adopt** | Registers the existing files as user-owned, so later runs know them and leave them alone, and adds the routing block to CLAUDE.md | The manifest, and the managed block in CLAUDE.md. No agent or skill file changes. |
 | **Add missing roles alongside** | Keeps the team as it is and proposes only roles it lacks | New agent files after approval, the manifest, the managed block. Existing files are not changed. |
 | **Replace with a generated team** | The normal flow, with the old team retired | Everything the normal flow writes. Old files are deleted only one by one, with approval. |
@@ -74,7 +74,7 @@ done or not checked" that the list was incomplete.
 | Scripts CLAUDE.md does not mention | `package_scripts_not_in_claude_md` | Documentation gaps to report |
 | What loads into every subagent start | `claude.always_loaded`, and per agent `start_chars` | Checklist item i |
 | Descriptions that load into every main session | `claude.descriptions`, `description_chars` per agent and skill | Checklist items g and i |
-| Lines that send an agent to CLAUDE.md | `claude.claude_md_references` | Item i: each needs a new target when a section moves or an agent stops loading CLAUDE.md |
+| Lines that send an agent to CLAUDE.md | `claude.claude_md_references` | Item i: each with `read_by: agents` needs a new target when a section moves or an agent stops loading CLAUDE.md, except a line about another folder's file (`probably_fine`) |
 | Home-directory paths in shared files | `claude.personal_paths` | Checklist item c |
 | Instruction and team files git does not track | `claude.untracked_files`, per repository | Checklist item c |
 | Submodules no workspace file lists, or never initialised | `workspace.submodules_not_in_code_workspace`, `workspace.submodules_not_initialised` | Which repositories the team covers |
@@ -93,7 +93,8 @@ heading, a table or a line that counts on (`R1, R2`), and is the stronger lead.
 agent segment with `team-audit`, the date with today's and the subject with `team-audit` or what the user gave. Pass
 the result to the helper as `Report path:`. Without a stated pattern, use `<report dir>/agent-team-builder/` as usual.
 
-**Storing conventions.** Audit only stores nothing. In the other modes, record what was confirmed, so later runs and
+**Storing conventions.** Audit only stores nothing but the choice itself, and that only after a yes (step 6 of the
+recipe). In the other modes, record what was confirmed, so later runs and
 the validator use it:
 
 ```bash
@@ -175,7 +176,14 @@ itself.
 2. Choose the report path by the project's pattern when it has one (agent segment `team-audit`), else `docs/agents/agent-team-builder/`. Tell the user where the report will go.
 3. Look in the folder the report goes to for an earlier audit report of this team. When there is one, this is a re-audit: pass the newest as `Previous audit:` and ask the user which of its open findings were declined on purpose (`Declined:`); "Re-audit" below has the rules. Then delegate `audit` to the helper with `Team state:`, `Language:`, `Report path:` (or the report directory), `Conventions:`, `Subject:` and `Date:`. The helper works by the fixed constraints: it writes its report and nothing else (nothing under `.claude/`, nothing in CLAUDE.md, no manifest), it runs no builds or tests, and differences from the generator contract are not findings.
 4. Show the user the summary and the verdict per file, then ask the open decisions ("Applying audit findings" when the user wants some applied). Findings carry ids `A1` … `An`, a severity, and evidence as `path:line`; findings that can be applied directly are listed apart from findings that need a decision. The helper returns each decision as a question with two to four options, what each changes, and a recommended one: put those to the user as they stand (with `AskUserQuestion` when available), without rewriting them from the finding bodies.
-5. Stop there unless the user wants findings applied. Don't run `manifest.py record`, `adopt` or `setting` in this mode: the acceptance test for "audit only" is that exactly one file was created.
+5. Stop there unless the user wants findings applied. Don't run `manifest.py record` or `adopt` in this mode, and no `setting` but the one of step 6: the acceptance test for "audit only" is that the audit created exactly one file.
+6. Ask once whether to remember the choice, unless the check already has `settings.team_mode: audit-only`: "Shall I remember that you keep this team as it is? That adds one small file, `.claude/generate-project-agents.json`, with this setting only. It registers no agent and adds nothing to CLAUDE.md." On yes:
+
+   ```bash
+   python "${CLAUDE_SKILL_DIR}/scripts/manifest.py" setting . team_mode=audit-only
+   ```
+
+   The file is meant to be committed, so teammates don't get the question either. On no, write nothing, and say that the next run asks the standard question again. The same file can hold `feedback=never` and the model choices of the `choose-models` skill.
 
 **Delegation.** Besides the usual lines (task `audit`, project root, skill directory, `Subject:`, `Date:`), give:
 
@@ -205,7 +213,7 @@ itself.
 | c | Paths and folders in a prompt that no longer exist, new areas of the codebase no agent covers, and files that exist on one machine only: a home-directory path in a shared file (`claude.personal_paths`), and an instruction or team file git does not track (`claude.untracked_files`, per repository; `ignored` says whether that is on purpose). An agent that relies on such a file finds nothing for everyone else | The prompt line; the directory listing; the scan's entry |
 | d | Rules the prompts rely on that no tool enforces (no lint rule, test or hook behind them). This includes a version line per agent with a changelog (`conventions.versioning`) while no `reads` guard checks them: report it as a suggestion | The rule's line and the absence in config |
 | e | Tool set versus role: an agent that reports but can edit, or one that must write but can't | The frontmatter line |
-| f | Model choice versus the catalog's rule (fast for narrow frequent work, strongest for planning) | The frontmatter line |
+| f | Model choice versus the catalog's rule (fast for narrow frequent work, strongest for planning). Judge the work, not the agent's name: one deep review per change is a wider job than the catalog's reviewer, which works through a short checklist after every step, and a stronger model there is no finding | The frontmatter line, and the line that says what the agent does and when |
 | g | Overlap: two agents, or an agent and a skill, whose descriptions claim the same situations | Both description lines |
 | h | Consistency between the agents, the workflow skill and CLAUDE.md: names, report paths, ids, versions. In the role-skills setup (agents with `omitClaudeMd` and `skills:`), every rule skill an agent preloads is imported by CLAUDE.md (`always_loaded.files[].imported_by` in the scan), so the main session and the agents read the same rules | The lines that disagree; the skill missing from `always_loaded.files` |
 | i | Instruction load per subagent start: the size of what loads into every agent (`claude.always_loaded`: CLAUDE.md, rule files without `paths`, and their imports) against the agents' own prompts, times the number of agents a typical run starts. Next to it, what every main session pays: the descriptions of the agents and of the model-invocable skills (`claude.descriptions`) | The scan's numbers; the largest files; every step that starts an agent |
@@ -357,7 +365,7 @@ finding the user has not approved.
 
 A second round on a team that was audited before: to check what the first round changed, or some time later.
 
-**Finding the previous report.** An audit-only run stores nothing, so the report folder is the record. Before the
+**Finding the previous report.** An audit-only run stores no findings, so the report folder is the record. Before the
 delegation, the main session looks in the folder the audit report goes to for earlier audit reports of this team (a
 file whose title line starts with "Team audit", or its translation) and passes the newest as `Previous audit:`. It
 asks the user which of its open findings were declined on purpose and passes those ids as `Declined:`; when the user

@@ -1,5 +1,5 @@
 {
-  "about": "facts: what Anthropic's documentation said on the date in 'checked'. The choose-models skill refreshes a copy of this part on every run; this file is the fallback. roles: this plugin's own advice per role, not Anthropic's; the defaults equal references/agent-catalog.md of generate-project-agents.",
+  "about": "facts: what Anthropic's documentation said on the date in 'checked'. The choose-models skill refreshes a copy of this part when the date is more than three days old, or when the user asks; this file is the fallback. roles: this plugin's own advice per role, not Anthropic's; the defaults equal references/agent-catalog.md of generate-project-agents. words: common words in an agent's name that point to the role, a guess; a word under two roles gives no advice until someone picks one. generated: false marks a role this plugin only advises on, for hand-built agents; it is not in the catalog, and its advice is a starting point that nobody measured yet.",
   "facts": {
     "checked": "2026-12-22",
     "sources": {
@@ -61,6 +61,7 @@
   },
   "roles": {
     "planner": {
+      "words": ["architect"],
       "advice": "opus/high",
       "why": "The plan decides what every other agent does, so a mistake here is paid for in each later step. It runs once per task.",
       "cheaper": "opus/medium",
@@ -69,6 +70,7 @@
       "stronger_why": "For large or cross-repo work where Opus plans keep missing things. Twice the token price of Opus."
     },
     "code-reviewer": {
+      "words": ["reviewer"],
       "advice": "haiku/medium",
       "why": "It runs after every finished step on a small diff with a short checklist: narrow, frequent, read-only work that a fast model does well.",
       "cheaper": null,
@@ -77,6 +79,7 @@
       "stronger_why": "When reviews are shallow or miss real bugs. Haiku at high effort is the cheap step in between."
     },
     "security-dependency-checker": {
+      "words": ["security", "security-reviewer", "security-checker"],
       "advice": "sonnet/medium",
       "why": "It weighs whether a pattern is a real risk, which needs more judgment than a style review, and runs only on sensitive changes.",
       "cheaper": "haiku/high",
@@ -85,6 +88,7 @@
       "stronger_why": "For code that handles logins, payments or personal data, where a missed finding is expensive."
     },
     "performance-reviewer": {
+      "words": ["performance", "performance-checker"],
       "advice": "sonnet/medium",
       "why": "It has to follow data flow and queries through several files, on a limited scope.",
       "cheaper": "haiku/high",
@@ -93,6 +97,7 @@
       "stronger_why": "When the causes lie across modules or services."
     },
     "test-writer": {
+      "words": ["tester"],
       "advice": "sonnet/medium",
       "why": "Well-scoped coding with a clear check: the tests run or they don't.",
       "cheaper": "haiku/high",
@@ -101,6 +106,7 @@
       "stronger_why": "When tests pass but miss the edge cases."
     },
     "implementer": {
+      "words": ["developer", "builder", "coder"],
       "advice": "sonnet/medium",
       "why": "It carries out a step the plan already worked out, so the hard decisions are made before it starts.",
       "cheaper": "haiku/high",
@@ -117,6 +123,7 @@
       "stronger_why": "When breaking changes slip through to consumers."
     },
     "migration-specialist": {
+      "words": ["migration", "migrator"],
       "advice": "sonnet/high",
       "why": "Data migrations are hard to undo, so the extra checking of high effort is worth it. It runs rarely.",
       "cheaper": "sonnet/medium",
@@ -125,6 +132,7 @@
       "stronger_why": "For migrations that move or rewrite production data."
     },
     "error-investigator": {
+      "words": ["investigator", "debugger"],
       "advice": "sonnet/high",
       "why": "Finding a cause means testing several explanations and discarding them; that takes thinking more than breadth.",
       "cheaper": "sonnet/medium",
@@ -133,12 +141,43 @@
       "stronger_why": "For intermittent errors, or causes across services."
     },
     "docs-writer": {
+      "words": ["docs", "documenter", "documentation"],
       "advice": "haiku/medium",
       "why": "It writes down what was already decided and changed, so a fast model is enough. Medium effort, because at low Haiku more often skips checking the text against the code.",
       "cheaper": "haiku/low",
       "cheaper_why": "Enough for short, simple updates such as a changelog line. Expect a missed change now and then.",
       "stronger": "sonnet/medium",
       "stronger_why": "For guides or architecture documents that have to explain how parts work together."
+    },
+    "change-reviewer": {
+      "generated": false,
+      "words": ["reviewer"],
+      "advice": "sonnet/medium",
+      "why": "One deep review per finished change: correctness, duplication and conventions, possibly across repositories. That is judgment on a larger diff, not a short checklist after every step.",
+      "cheaper": "haiku/high",
+      "cheaper_why": "Only when the job can be cut down to a short checklist on a small diff; then it is the code-reviewer role.",
+      "stronger": "opus/medium",
+      "stronger_why": "When reviews miss problems that lie across modules or repositories."
+    },
+    "test-runner": {
+      "generated": false,
+      "words": ["tester", "runner"],
+      "advice": "haiku/high",
+      "why": "It runs commands and reports what failed, so a fast model is enough. High effort, because it has to follow its instructions strictly and leave out nothing that failed.",
+      "cheaper": "haiku/medium",
+      "cheaper_why": "Enough when it runs one fixed command with short output.",
+      "stronger": "sonnet/medium",
+      "stronger_why": "When it also has to judge why a test failed."
+    },
+    "code-explorer": {
+      "generated": false,
+      "words": ["explorer"],
+      "advice": "sonnet/medium",
+      "why": "It searches and explains code without changing it, on a question someone else worked out.",
+      "cheaper": "haiku/high",
+      "cheaper_why": "Enough for finding places in the code; expect weaker explanations of how parts work together.",
+      "stronger": "sonnet/high",
+      "stronger_why": "When others build on its answers and a missed file is expensive."
     }
   }
 }

@@ -24,7 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manifest as manifest_mod  # noqa: E402
-from _paths import command_lines, norm_path, print_commands, temp_file, utf8_stdio  # noqa: E402
+from _paths import (claude_code_version, command_lines, norm_path, print_commands, temp_file,  # noqa: E402
+                    utf8_stdio)
 from validate_agents import as_list, parse_frontmatter  # noqa: E402
 
 IGNORED_DIRS = {
@@ -557,10 +558,23 @@ def untracked_files(proj: Path) -> dict:
     return {"checked": True, "files": files[:20], "total": len(files)}
 
 
-def claude_md_references(proj: Path, files: list[Path]) -> dict:
+def names_another_claude_md(line: str) -> bool:
+    """Every CLAUDE.md on this line has a folder in front of it that is not the project root: `shop/CLAUDE.md`,
+    `<repo>/CLAUDE.md`. That is a repository's or folder's own file, which an agent there should read. Only a
+    path counts; what a sentence means is for the reader of the scan."""
+    paths = re.findall(r"([^\s`'\"()\[\]|,;:@]*)CLAUDE\.md", line)
+    def elsewhere(prefix: str) -> bool:
+        folder = re.sub(r"^(?:\./)+", "", prefix)
+        return (folder.endswith("/") and not folder.startswith(("/", "~", ".", "$", "%"))
+                and not re.search(r"root|project[_-]?dir", folder, flags=re.I))
+    return bool(paths) and all(elsewhere(p) for p in paths)
+
+
+def claude_md_references(proj: Path, files: list[Path], preloaded: set[str]) -> dict:
     """Lines in agents, skills and rule files that send the reader to CLAUDE.md. When a section moves out
     of CLAUDE.md, or an agent stops loading it, each of these needs a new target; an agent that follows
-    one reads the whole file."""
+    one reads the whole file. `read_by` tells the lines an agent can follow (agents, rule files, skills an
+    agent preloads) from those in other skills, which the main session reads. The first kind comes first."""
     found: list[dict] = []
     for f in files:
         fenced = False
@@ -568,8 +582,18 @@ def claude_md_references(proj: Path, files: list[Path]) -> dict:
             if line.lstrip().startswith(("```", "~~~")):
                 fenced = not fenced
             elif not fenced and "CLAUDE.md" in line and "generate-project-agents" not in line:
-                found.append({"source": f"{f.relative_to(proj).as_posix()}:{no}", "text": line.strip()[:160]})
-    return {"lines": found[:30], "total": len(found)}
+                rel = f.relative_to(proj).as_posix()
+                skill = re.match(r"\.claude/skills/([^/]+)/", rel)
+                found.append({"source": f"{rel}:{no}", "text": line.strip()[:160],
+                              "read_by": "main session" if skill and skill.group(1) not in preloaded else "agents",
+                              "probably_fine": names_another_claude_md(line)})
+    found.sort(key=lambda r: (r["read_by"] != "agents", r["probably_fine"]))    # stable: file order within a group
+    follow = [r for r in found if r["read_by"] == "agents"]
+    return {"lines": found[:30], "total": len(found), "read_by_agents": len(follow),
+            # what can undo the saving of a team without CLAUDE.md
+            "to_check": sum(not r["probably_fine"] for r in follow),
+            # over every line, also those the cap of 30 leaves out
+            "by_file": dict(Counter(r["source"].rsplit(":", 1)[0] for r in found).most_common())}
 
 
 def descriptions_loaded(agent_details: list[dict], skill_details: list[dict]) -> dict:
@@ -961,6 +985,13 @@ def report_stats(proj: Path, agent_names: list[str]) -> dict:
     return out
 
 
+def preloaded_folders(agent_details: list[dict], skill_details: list[dict]) -> set[str]:
+    """The folders under .claude/skills of the skills some agent preloads, by the skill's name or its folder."""
+    wanted = {s for a in agent_details for s in as_list(a["skills"])}
+    folders = {s["file"].split("/")[2]: s["name"] for s in skill_details}
+    return {folder for folder, name in folders.items() if folder in wanted or name in wanted}
+
+
 def managed_block_lines(text: str) -> int:
     begin, end = "<!-- BEGIN generate-project-agents -->", "<!-- END generate-project-agents -->"
     if begin not in text or end not in text or text.index(begin) > text.index(end):
@@ -1143,7 +1174,8 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
         # what every main session pays: the descriptions of the agents and of the model-invocable skills
         "descriptions": descriptions_loaded(agent_details, skill_details),
         # lines in agents, skills and rule files that send the reader to CLAUDE.md
-        "claude_md_references": claude_md_references(proj, own_files + rule_files(proj)),
+        "claude_md_references": claude_md_references(proj, own_files + rule_files(proj),
+                                                     preloaded_folders(agent_details, skill_details)),
         # instruction and team files git does not track: they exist on this machine only
         "untracked_files": untracked_files(proj),
         # home-directory paths in shared files: they work on one machine only
@@ -1264,7 +1296,8 @@ def main() -> int:
         if results[0]["slug"] in taken:
             results[0]["slug"] += "-workspace" if mode == "workspace" else "-root"
 
-    out = {"root": str(root), "mode": mode, "mode_reason": reason}
+    # the version of the session that runs this scan; null outside Claude Code
+    out = {"root": str(root), "mode": mode, "mode_reason": reason, "claude_code": claude_code_version()}
     if mode == "workspace":
         outside = [r["path"] for r in results if r.get("outside_root")]
         out["workspace"] = {

@@ -31,19 +31,21 @@ This skill has no scripts of its own. It uses the scripts and references of the 
 - Templates: `agent-catalog.md`, `agent-file-format.md`, `agent-contracts.md`, `claude-md-block.md` and `orchestrator-skill-template.md` in `${CLAUDE_PLUGIN_ROOT}/skills/generate-project-agents/references/`.
 - Changelog: `${CLAUDE_PLUGIN_ROOT}/CHANGELOG.md`; `manifest.py changed` prints its path.
 
-Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task to the plugin's helper, `project-agents:agent-team-builder` (pinned to `claude-opus-5-5` at medium effort). Give it the project root, the skill directory of `generate-project-agents`, the report directory or `Report path:`, the `Language:`, a `Subject:` (project name plus `improve`) and `Date:`, the `Team state:`, and the usage data from steps 1.5 and 1.6. Also give it an `Edits path:` in the plugin's temp folder (`commands.edits_dir` in the scan, also printed by `scan_project.py . --commands`; name the file `<project slug>-improve-<date>.edits.json`): an edits file is working material and never lands in the project. It returns the findings and writes that edits file; it changes no project file. You, the main session, keep everything that involves the user: the usage report and the usage question, the proposal, the approval and step 5. If the helper can't be started, do steps 1 to 3 yourself. When the user asked for a cheaper model for this run, or the manifest check has `settings.helper_model`, pass it as the `model` of the delegation; "The helper's model" in the `generate-project-agents` skill has the rule and what it trades.
+Steps 1 to 3 are reading and comparing, so delegate them as one `improve` task to the plugin's helper, `project-agents:agent-team-builder` (the `opus` alias at medium effort). Give it the project root, the skill directory of `generate-project-agents`, the report directory or `Report path:`, the `Language:`, a `Subject:` (project name plus `improve`) and `Date:`, the `Team state:`, and the usage data from steps 1.5 and 1.6. Also give it an `Edits path:` in the plugin's temp folder (`commands.edits_dir` in the scan, also printed by `scan_project.py . --commands`; name the file `<project slug>-improve-<date>.edits.json`): an edits file is working material and never lands in the project. It returns the findings and writes that edits file; it changes no project file. You, the main session, keep everything that involves the user: the usage report and the usage question, the proposal, the approval and step 5. If the helper can't be started, do steps 1 to 3 yourself. When the user asked for a cheaper model for this run, or the manifest check has `settings.helper_model`, pass it as the `model` of the delegation; "The helper's model" in the `generate-project-agents` skill has the rule and what it trades.
 
 ## Step 1: Collect
 
-1. Locate the team: `.claude/agents/` from the session start directory upward, the CLAUDE.md files that load for it, the generated workflow skill, and the plugin manifest at `.claude/generate-project-agents.json`. Three commands give the facts, and none of them writes anything:
+1. Locate the team: `.claude/agents/` from the session start directory upward, the CLAUDE.md files that load for it, the generated workflow skill, and the plugin manifest at `.claude/generate-project-agents.json`. Four commands give the facts, and none of them writes anything:
 
    ```bash
    python "<scripts>/scan_project.py" . --out auto
    python "<scripts>/manifest.py" check .
    python "<scripts>/manifest.py" changed .
+   python "<scripts>/agent_models.py" show .
    ```
 
-   The scan file holds one entry per project under `projects`; the first is the root (`role` is `root`, or
+   The last one gives per agent the model it runs on, the advice for its role with the reason, and how sure the role
+   is; step 3 uses it. The scan file holds one entry per project under `projects`; the first is the root (`role` is `root`, or
    `workspace-root` in a workspace). Below, `claude.…` means the `claude` block of that first entry, or of a repo's
    entry for a team that lives inside one repo.
 
@@ -103,20 +105,11 @@ Flag each finding as **high**, **medium** or **low** by expected saving.
 
 - No `model` field: the agent inherits the main session's model, often the most expensive one. Always set it explicitly. High.
 - No `effort` field: inherits the session effort. Set it explicitly. Medium.
-- Model heavier than the role needs. Defaults:
+- Model heavier than the role needs. The defaults and their reasons are the `roles` in `../choose-models/references/models.json`, the one source both skills use; `agent_models.py show` puts them next to each agent. Compare the **work**, not only the role's name:
+  - A generated agent: its role is known. Heavier than the advice, and no choice of the user, is a finding.
+  - A hand-built agent: read what it does and how often it runs before you call its model too heavy. A role marked `?`, `which role?` or `by its name only` is a lead. When the job is wider than the role behind the advice (one deep review per finished change, where `code-reviewer` is a short checklist after every step), there is no finding: name the `choose-models` skill, which weighs it with the user. When it really is the same narrow job, it is a finding, with that job as the evidence.
 
-  | Role | Model | Effort |
-  |---|---|---|
-  | planner / architect | opus | high |
-  | code-reviewer | haiku | medium |
-  | security / dependency checker | sonnet | medium |
-  | performance reviewer | sonnet | medium |
-  | test-writer | sonnet | medium |
-  | repo or stack implementer, API contract keeper | sonnet | medium |
-  | migration specialist, error investigator | sonnet | high |
-  | docs-writer | haiku | medium |
-
-  Rule: narrow, frequent, read-only work gets a fast model; work that decides what everything else does gets the strongest.
+  Rule behind the defaults: narrow, frequent, read-only work gets a fast model; work that decides what everything else does gets the strongest.
 - Move a role one tier up only on evidence (the user reports missed findings or rework), and say so in the reason.
 - A model or effort the user set on purpose (`decisions.overrides`) is not a finding on its own. Mention it only when the usage data points at that agent, and leave the choice to the user.
 - Check whether `CLAUDE_CODE_SUBAGENT_MODEL` or `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set in settings or the environment. An agent's `model` field wins over the first; the second makes Claude Code ignore the field. Report either.
@@ -219,4 +212,4 @@ Ask which numbers to apply: all, a selection, or none.
 
 ## Feedback to the plugin's maintainer
 
-Offer once, in one line, to draft feedback when the run gave a concrete reason: a false validator warning, a scan number that did not match the files, a step you had to work out by hand. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed), so it drafts from what this run found. Don't offer when the run went by the book, when `settings.feedback` is `never`, or a second time in the same session.
+Offer once, in one line, to draft feedback when the run gave a concrete reason: a false validator warning, a scan number that did not match the files, a step you had to work out by hand. On yes, ask the user to type `/project-agents:feedback` in this session (the skill starts only when typed), so it drafts from what this run found. On no, store that as "Storing a no" in the `generate-project-agents` skill says. Don't offer when the run went by the book, when `settings.feedback` is `never`, or a second time in the same session.

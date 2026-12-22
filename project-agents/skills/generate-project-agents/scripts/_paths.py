@@ -59,6 +59,16 @@ def norm_path(value, windows: bool | None = None) -> Path:
     return Path(norm_text(value, windows))
 
 
+def claude_code_version(given: str | None = None) -> str | None:
+    """The version of the session that runs this script, or None. `claude --version` can be another
+    installation: an editor extension brings its own."""
+    if given:
+        return given
+    m = re.search(r"claude-code_(\d+)-(\d+)-(\d+)", os.environ.get("AI_AGENT", ""))
+    m = m or re.search(r"claude-code-(\d+)\.(\d+)\.(\d+)", os.environ.get("CLAUDE_CODE_EXECPATH", ""))
+    return ".".join(m.groups()) if m else None
+
+
 def python_name() -> str:
     return "python" if os.name == "nt" else "python3"
 

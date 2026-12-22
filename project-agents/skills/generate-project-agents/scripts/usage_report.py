@@ -15,7 +15,8 @@ the time. It reads no prompt and no answer, prints none, sends nothing anywhere 
 
 Per agent it gives the number of starts, the tokens of all its requests, and the size of its first request:
 that is what one start of the agent loads before it has done anything (system prompt, tools, instruction
-files, the delegation). A token count is not a price: the same count costs more on a larger model, so compare
+files, the delegation). It also gives the largest prompt of a single request, and the share of requests with
+a prompt above 100K tokens: some models cost more per token there. A token count is not a price: the same count costs more on a larger model, so compare
 an agent with itself before and after a change.
 
 The log format is internal to Claude Code and can change with any release. When this script cannot read
@@ -40,6 +41,7 @@ KINDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens
 WEIGHTS = {"input_tokens": 1.0, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1,
            "output_tokens": 5.0}
 MAIN = "main session"
+LONG_PROMPT = 100_000     # above this many tokens some models cost more per token (Haiku; see models.json)
 
 
 def logs_home() -> Path:
@@ -128,7 +130,13 @@ def pick(sessions: list[Path], ids: list[str], count: int, since: str | None) ->
 
 
 def empty_row() -> dict:
-    return {"starts": 0, "requests": 0, "models": {}, "first_requests": [], **{k: 0 for k in KINDS}}
+    return {"starts": 0, "requests": 0, "models": {}, "first_requests": [], "largest_prompt": 0,
+            "requests_over_100k": 0, **{k: 0 for k in KINDS}}
+
+
+def prompt_size(request: dict) -> int:
+    """Everything the model read for one request: what came from the cache counts as well."""
+    return request["input_tokens"] + request["cache_creation_input_tokens"] + request["cache_read_input_tokens"]
 
 
 def add(row: dict, usage: dict) -> None:
@@ -138,12 +146,13 @@ def add(row: dict, usage: dict) -> None:
     for r in requests:
         for k in KINDS:
             row[k] += r[k]
+        size = prompt_size(r)
+        row["largest_prompt"] = max(row["largest_prompt"], size)
+        row["requests_over_100k"] += size > LONG_PROMPT
         if r["model"]:
             row["models"][r["model"]] = row["models"].get(r["model"], 0) + 1
     if requests:
-        first = requests[0]
-        row["first_requests"].append(first["input_tokens"] + first["cache_creation_input_tokens"]
-                                     + first["cache_read_input_tokens"])
+        row["first_requests"].append(prompt_size(requests[0]))
 
 
 def report(root: Path, logs: Path, sessions: list[Path]) -> dict:
@@ -193,11 +202,13 @@ def render(data: dict) -> str:
     span = "" if not data["from"] else (f", {data['from']}" if data["from"] == data["to"]
                                         else f", {data['from']} to {data['to']}")
     out.append(f"Token use of {count} session{'s' if count != 1 else ''} in {data['root']}{span}")
-    head = ("Agent", "Starts", "Start size", "Input", "Cache write", "Cache read", "Output", "Share", "Model")
+    head = ("Agent", "Starts", "Start size", "Largest", ">100K", "Input", "Cache write", "Cache read", "Output", "Share", "Model")
     table = [head]
     for a in data["agents"]:
         table.append((a["agent"], str(a["starts"]),
                       f"{a['start_tokens_median']:,}" if a["start_tokens_median"] is not None else "-",
+                      f"{a['largest_prompt']:,}" if a["requests"] else "-",
+                      f"{100 * a['requests_over_100k'] / a['requests']:.0f}%" if a["requests"] else "-",
                       f"{a['input_tokens']:,}", f"{a['cache_creation_input_tokens']:,}",
                       f"{a['cache_read_input_tokens']:,}", f"{a['output_tokens']:,}",
                       f"{a['share'] * 100:.0f}%", a["model"] or "-"))
@@ -206,7 +217,8 @@ def render(data: dict) -> str:
         cells = [row[0].ljust(widths[0])] + [row[i].rjust(widths[i]) for i in range(1, len(head) - 1)] + [row[-1]]
         out.append("  " + "  ".join(cells).rstrip())
     out.append("Starts: the number of times the agent ran. Start size: the tokens of its first request (median), "
-               "which is what one start loads. Share: of the tokens counted here, weighted by the usual price "
+               "which is what one start loads. Largest: the longest prompt of one request; >100K: the share of its "
+               "requests with a prompt above 100,000 tokens, where some models cost more per token. Share: of the tokens counted here, weighted by the usual price "
                "ratios (cache read 0.1, input 1, cache write 1.25, output 5); it ignores that models differ "
                "in price.")
     out.append(data["note"])
