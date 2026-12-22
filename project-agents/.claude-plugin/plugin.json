@@ -1,6 +1,6 @@
 {
   "name": "project-agents",
-  "version": "1.14.0",
+  "version": "1.14.1",
   "description": "Generates a tailored team of Claude Code subagents for a repository or workspace, wires them into CLAUDE.md and adds a plan-then-implement workflow skill. Audits or adopts a team the project already has, and brings an existing team up to date after a plugin update. Lets you choose the model and effort per agent with up-to-date advice. Ships the generate-project-agents, improve-agents, streamline-agents and choose-models skills, their helper agent, and the typed-only status and feedback skills.",
   "author": { "name": "Roland" },
   "homepage": "https://github.com/RDJV/project-agents",

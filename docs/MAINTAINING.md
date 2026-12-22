@@ -192,4 +192,8 @@ tests. Not yet run: a result drafted and posted from a real project.
 The trigger cases ran on 2026-12-22 for 1.13.0 and 1.14.0 together. On Haiku, three runs each, seven of the eight cases
 pass every time. `trigger-generate-audit` ("Audit the agent team of this project") passes two out of three there, and
 two out of four on Opus 5.5: `improve-agents` also says "audits" in its description, and one run started that skill.
-The descriptions Claude chooses from are the same as in 1.12.0, so this is not new; it is still open.
+The descriptions Claude chooses from are the same as in 1.12.0, so this is not new.
+
+Version 1.14.1 takes the word "audits" out of the description of `improve-agents`. On Haiku, the same day,
+`trigger-generate-audit` passes 8 of 8 runs with the new text and 2 of 8 with the old one; the other seven cases pass
+three out of three. Not run again on a larger model.

@@ -1,7 +1,7 @@
 ---
 name: improve-agents
 description: >-
-  Brings a project's agent team up to date after a plugin update, audits it for token cost and triggers,
+  Brings a project's agent team up to date after a plugin update, checks what it costs in tokens,
   and runs a retro that turns a finished session into proposed changes to the agents. Use when the user
   updated the plugin, or asks to improve, tune, optimize or retro their agents.
 ---

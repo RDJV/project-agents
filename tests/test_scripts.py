@@ -1636,6 +1636,13 @@ class PluginFiles(unittest.TestCase):
         self.assertEqual(sorted(set(heads) - set(loaded)), ["feedback/SKILL.md", "status/SKILL.md"])
         self.assertLessEqual(sum(loaded.values()), 1350, loaded)
 
+    def test_only_one_description_claims_the_audit(self):
+        """With "audits" in two descriptions, "Audit the agent team" started the wrong skill, or none."""
+        from validate_agents import parse_frontmatter
+        claims = [f.parent.name for f in sorted((PLUGIN / "skills").glob("*/SKILL.md"))
+                  if "audit" in parse_frontmatter(f.read_text(encoding="utf-8"))[0]["description"].lower()]
+        self.assertEqual(claims, ["generate-project-agents"])
+
     def test_audit_reference_and_helper_agree_on_the_checklist_and_the_edits_file(self):
         reference = (SCRIPTS.parent / "references" / "existing-team.md").read_text(encoding="utf-8")
         helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
