@@ -123,7 +123,7 @@ python "<scripts>/validate_agents.py" .claude/agents --skill .claude/skills/<pro
 
 Leave out `--skill` when there is no generated workflow skill. Errors that were there before are not yours to fix here: name them and point to `improve-agents`.
 
-The command keeps in step what has to agree: the agent file and its version, the model column in the managed block of CLAUDE.md and in the workflow skill, and the manifest, where the choice is stored so that later runs of this plugin keep it. A choice equal to the plugin's advice is stored as "no override": a later release may then propose a better default. Don't edit these files by hand.
+The command keeps in step what has to agree: the agent file and its version, the model column in the managed block of CLAUDE.md and in the workflow skill (with a patch step of its version), and the manifest, where the choice is stored so that later runs of this plugin keep it. A choice equal to the plugin's advice is stored as "no override": a later release may then propose a better default. Don't edit these files by hand.
 
 For a hand-built agent only the two lines in its own file change, and with a manifest its choice is always stored, also when it equals the advice. When the project versions its agents (`version_line` in the scan, a changelog), offer to raise that line by the project's own scheme. A workflow skill or table the project wrote itself is named in a note, not changed.
 

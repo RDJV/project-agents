@@ -2918,6 +2918,68 @@ class RetroOfAFirstTask(unittest.TestCase):
         self.assertIn('stands in "Report file", next to the finding format, and not only under "Boundaries"', section)
 
 
+class WorkflowSkillVersion(TempProject):
+    """The generated workflow skill has a version, so a retro knows which rules a session used (#3)."""
+
+    PATH = ".claude/skills/shop-workflow/SKILL.md"
+
+    def setUp(self):
+        super().setUp()
+        self.team = fixtures.generated_team(self.root)
+
+    def add_marker(self, line: str = "Workflow: shop-workflow v1.0.0"):
+        text = fixtures.WORKFLOW_SKILL.replace(
+            "---\n\n# shop workflow", "---\n<!-- generate-project-agents: agent=shop-workflow version=1.0.0 "
+            "skill=1.15.6 -->\n\n# shop workflow") + f"\n## Phase 7: Summary\n\nStart with `{line}`.\n"
+        fixtures.write(self.root, self.PATH, text)
+
+    def validate(self) -> subprocess.CompletedProcess:
+        return run("validate_agents.py", self.root / ".claude" / "agents", "--skill", self.team["skill"])
+
+    def record(self) -> subprocess.CompletedProcess:
+        return run("manifest.py", "record", self.root, ".claude/agents/*.md", self.PATH, "CLAUDE.md")
+
+    def test_a_skill_without_a_marker_warns_and_both_places_must_agree(self):
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no version marker (workflow skills have one since 1.15.6)", result.stdout)
+        self.add_marker()
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("version marker", result.stdout)
+        self.add_marker("Workflow: shop-workflow v0.9.0")
+        self.assertIn("the summary phase must name 'Workflow: shop-workflow v1.0.0'", self.validate().stdout)
+
+    def test_a_first_marker_needs_no_bump_and_a_later_change_does(self):
+        self.assertEqual(self.record().returncode, 0)
+        self.add_marker()
+        self.assertEqual(self.record().returncode, 0)
+        with open(self.team["skill"], "a", encoding="utf-8", newline="\n") as f:
+            f.write("\nA new rule.\n")
+        refused = self.record()
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn(f"{self.PATH} changed but is still v1.0.0", refused.stdout)
+        self.assertIn("v1.0.0 -> v1.1.0", run("manifest.py", "bump", self.root, self.PATH, "minor").stdout)
+        self.assertIn("Workflow: shop-workflow v1.1.0", self.team["skill"].read_text(encoding="utf-8"))
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual(self.validate().returncode, 0)
+        self.assertEqual(manifest_check(self.root)["agent_versions"]["shop-workflow"], "1.1.0")
+
+    def test_a_model_choice_takes_a_patch_step_and_the_record_agrees(self):
+        self.add_marker()
+        self.assertEqual(self.record().returncode, 0)
+        result = run("agent_models.py", "set", self.root, "code-reviewer=sonnet")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Workflow: shop-workflow v1.0.1", self.team["skill"].read_text(encoding="utf-8"))
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual(manifest_check(self.root)["edited_by_user"], [])
+
+    def test_the_template_has_both_places(self):
+        template = (SCRIPTS.parent / "references" / "orchestrator-skill-template.md").read_text(encoding="utf-8")
+        self.assertIn("agent={{project-slug}}-workflow version=1.0.0 skill={{skill version}} -->", template)
+        self.assertIn("`Workflow: {{project-slug}}-workflow v1.0.0`", template)
+
+
 class AgentModels(TempProject):
     """The model and effort per agent: what is shown, and that a choice lands in every file that has to agree."""
 

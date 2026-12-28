@@ -458,6 +458,16 @@ def validate_skill(path: Path, agent_names: list[str]) -> tuple[list[str], list[
         warnings.append("disable-model-invocation is true, so the workflow won't start automatically")
     if "{{" in text:
         errors.append("unfilled {{placeholder}} left in the file")
+    marker = MARKER_RE.search(body)
+    if not marker:
+        warnings.append("no version marker (workflow skills have one since 1.15.6): a retro can't tell which version "
+                        "of these rules a session used; improve-agents adds it")
+    else:
+        if name and marker.group(1) != name:
+            errors.append(f"version marker says agent={marker.group(1)}, but the name is '{name}'")
+        if f"Workflow: {marker.group(1)} v{marker.group(2)}" not in body:
+            errors.append(f"the summary phase must name 'Workflow: {marker.group(1)} v{marker.group(2)}', the version "
+                          "in the marker")
     if re.search(r"^\[(workspace|single)\]", body, flags=re.M):
         errors.append("template tag [workspace] or [single] left in the file")
     team = section(body, "Team")

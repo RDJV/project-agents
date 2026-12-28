@@ -66,7 +66,8 @@ Without the helper, do it yourself. It answers these questions, each from the ev
 1. Which findings could an earlier agent have prevented (the reviewer found what the plan should have named), and
    which instruction would have done that?
 2. Which findings come back across the reports of this session, or across earlier retros?
-3. Did an earlier change work? Every report names the version of the agent that wrote it, and every change record or
+3. Did an earlier change work? Every report names the version of the agent that wrote it, the summary of the session
+   names the version of the workflow skill (`Workflow:`), and every change record or
    changelog entry names the retro proposal or audit finding behind it. A finding that still occurs in a report
    written by a version that was meant to prevent it shows a change that did not work: say so, and propose to
    replace that rule, not to add a second one next to it.
@@ -148,7 +149,8 @@ python "<scripts>/apply_edits.py" . <edits file> --ids RP1,RP3
 
 **One version step per touched file per retro**, at the highest level its proposals need, and one record of why:
 
-- A generated agent: `python "<scripts>/manifest.py" bump . .claude/agents/<name>.md minor` (or `major`), then
+- A generated agent, or the generated workflow skill: `python "<scripts>/manifest.py" bump . .claude/agents/<name>.md minor`
+  (or `major`; for the workflow skill its `SKILL.md`, which first gets a marker at 1.0.0 when it has none), then
   validate and record as step 5 of this skill does. Write a change record to
   `<report dir>/improve-agents/v<plugin version>-retro-<date>.md`: per file the old and new version and the proposal
   ids behind it (`retro <date> RP2`), and the proposals the user declined. That record is what a later retro reads

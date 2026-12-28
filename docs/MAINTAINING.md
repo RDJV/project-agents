@@ -235,3 +235,6 @@ tests, among them that no value reaches the scan's output. Not yet run: a first 
 
 Version 1.15.5 answers #31: three rules in the workflow template and the contract. Tests hold the texts to them. Not yet
 run on a real project: a review that gets the main session's results.
+
+Version 1.15.6 answers the partial result on #3: the generated workflow skill has a version. Covered by tests; the check
+`retro-on-a-session` now also holds for a proposal about that skill. Not yet run on a real project.

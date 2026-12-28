@@ -39,7 +39,12 @@ python "${CLAUDE_SKILL_DIR}/scripts/manifest.py" bump . .claude/agents/<name>.md
 | `minor` | Instructions changed: how the agent works, what it checks, its description, its effort or its turn limit |
 | `major` | The contract changed: role, tools, model, permission mode, report level, or the return or report format |
 
-The bump also updates the version in the agent's report path. `manifest.py record` refuses a generated agent whose content changed while its version did not, so a change can't slip through unversioned.
+**The workflow skill** carries the same marker, with its own name as `agent=`, and states its version on the `Workflow:`
+line of its summary. It is bumped by the same command, on `.claude/skills/<project-slug>-workflow/SKILL.md`: `patch` for
+facts (a command, a model in the Team table), `minor` for a rule or a phase that changed, `major` when it reads or
+passes other fixed lines. A skill from before 1.15.6 has no marker; adding it at 1.0.0 is the first step and needs no bump.
+
+The bump also updates the version in the agent's report path. `manifest.py record` refuses a generated agent or workflow skill whose content changed while its version did not, so a change can't slip through unversioned.
 
 **A project with its own version scheme.** When the project already versions its agents its own way (for example a `Version: <name> X.Y` line plus a changelog under `.claude/`), store `manifest.py setting . versioning=project changelog=<path>`. From then on the project's version line and changelog are the record of a change: `record` no longer refuses an unbumped agent, and `bump` is optional (it still moves the marker when you run it, and reminds you of the project's own scheme).
 

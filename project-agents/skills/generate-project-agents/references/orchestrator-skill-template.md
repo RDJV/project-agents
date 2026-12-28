@@ -9,6 +9,9 @@ How to fill it in:
 - Keep one "Specialist hooks" line per specialist or implementer you created and delete the rest. Every agent in the Team table must be used in a phase or a hook; the validator warns about agents that are only listed.
 - The Team table must stay under a `## Team` heading with the agent name in backticks in the first column and the model in the last; the validator compares it with the agent files. Don't put repo names in backticks in the first column of other tables.
 - Write `description` as a `>-` block, and keep the frontmatter model-invocable (no `disable-model-invocation`), so the skill starts on its own when someone asks to plan or build something.
+- `{{skill version}}` is what `manifest.py version` prints. A new skill starts at version 1.0.0, in the marker and in the
+  `Workflow:` line of Phase 7; `manifest.py bump` moves both. "Version marker and versioning rules" in
+  `agent-contracts.md` says which step a change takes.
 - The generated skill must stand on its own; it can't rely on this generator being installed.
 - Write the skill in the project's language (`settings.language`). Keep the labels it reads from the agents' returns
   (`Status:`, `Verdict:`, `Security-sensitive:`, `Size:` … and their values) and the `## Team` heading in English.
@@ -44,6 +47,7 @@ description: >-
   ticket key or issue link{{ such as "ABC-123", when the tracker key is known }}, or asks for an implementation plan,
   even if they don't mention agents. Not for questions about the code{{not when configuration is the product:  or one-line changes}}.
 ---
+<!-- generate-project-agents: agent={{project-slug}}-workflow version=1.0.0 skill={{skill version}} -->
 
 # {{project name}} workflow
 
@@ -207,7 +211,8 @@ before the part that starts something}}:
 
 ## Phase 7: Summary
 
-Report what changed{{ per repo}}, test results, review findings that remain (non-blocking), the agents that did the
+Start with the line `Workflow: {{project-slug}}-workflow v1.0.0`, so a later retro knows which version of these rules
+was used. Then report what changed{{ per repo}}, test results, review findings that remain (non-blocking), the agents that did the
 work with their versions and the report files they wrote (for example "planner v1.0.0 — {{report dir}}/planner/v1.0.0-ABC-123-2026-01-15.md"),
 and a suggested commit message{{ in the project's convention, e.g. "ABC-123: <summary>"}}. Don't commit, push or open a merge request unless
 the user asks.

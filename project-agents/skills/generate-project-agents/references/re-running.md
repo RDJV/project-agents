@@ -9,7 +9,7 @@ Treat a later run as a refresh: scan again, compare with the manifest and the ex
 |---|---|---|
 | `unchanged` | Generated, not touched since | Update freely when the scan shows something changed (for example a new test command), and bump the version |
 | `settings.report_dir` | Where agents write their reports | Keep using it; never move or delete existing reports |
-| `agent_versions` | Current version per generated agent | Show old → new in the proposal for every agent you change |
+| `agent_versions` | Current version per generated agent, and of the workflow skill | Show old → new in the proposal for every file you change |
 | `team_version` older than `skill_version` | The team was generated with, or last upgraded to, an older plugin version. `team_version_source: legacy` means the manifest predates 1.6: read it as "that version or older" | Say so in the proposal and point to the `improve-agents` skill, which brings templates and defaults to the current version. This refresh does not do that. One exception: an agent the validator rejects (no version marker, missing sections) can't be refreshed as it is; rebuild it to the contract as a `major` bump, after approval |
 | `blocks` | The managed block of each recorded CLAUDE.md: `unchanged`, `edited` or `missing` | An edited block is overwritten by a refresh, as its last line says; show the diff first |
 | `edited_by_user` | Generated, then hand-edited | Show a diff and ask per file: keep theirs, overwrite, or merge |

@@ -571,6 +571,9 @@ def apply(root: Path, args: list[str], profile: str | None, knowledge: dict, ver
             if out == text:
                 continue
             if r in recorded:
+                marker = manifest_mod.MARKER_RE.search(out)
+                if marker:      # a fact in its Team table changed, no rule
+                    out = manifest_mod.bumped(out, "patch", marker.group(8))[0]
                 changes[r] = (text, out, newline)
             else:
                 notes.append(f"{r} is yours and names the old model in a table; it was not changed")
