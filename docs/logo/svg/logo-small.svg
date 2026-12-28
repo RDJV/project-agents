@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img">
+  <title>project-agents logo — small sizes</title>
+  <g fill="#16233B">
+    <path d="M64 64H128V96H96V416H128V448H64Z"/>
+    <path d="M64 64H128V96H96V416H128V448H64Z" transform="translate(512 0) scale(-1 1)"/>
+  </g>
+  <g fill="#3478D4">
+    <rect x="128" y="128" width="128" height="96" rx="0"/>
+    <rect x="128" y="256" width="96" height="128" rx="0"/>
+    <rect x="256" y="256" width="128" height="128" rx="0"/>
+  </g>
+  <rect x="288" y="128" width="96" height="96" rx="0" fill="#F28C28"/>
+</svg>

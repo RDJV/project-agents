@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/svg/logo-wordmark-dark.svg">
+  <img src="docs/logo/svg/logo-wordmark.svg" alt="project-agents logo" width="440">
+</picture>
+
 # project-agents
 
 A Claude Code plugin that sets up a team of subagents fitted to your repository or multi-repo workspace, and keeps

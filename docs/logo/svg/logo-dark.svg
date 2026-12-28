@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img">
+  <title>project-agents logo — dark backgrounds</title>
+  <g fill="#E8EDF4">
+    <path d="M58 64H126A10 10 0 0 1 136 74V94A10 10 0 0 1 126 104H98A10 10 0 0 0 88 114V398A10 10 0 0 0 98 408H126A10 10 0 0 1 136 418V438A10 10 0 0 1 126 448H58A10 10 0 0 1 48 438V74A10 10 0 0 1 58 64Z"/>
+    <path d="M58 64H126A10 10 0 0 1 136 74V94A10 10 0 0 1 126 104H98A10 10 0 0 0 88 114V398A10 10 0 0 0 98 408H126A10 10 0 0 1 136 418V438A10 10 0 0 1 126 448H58A10 10 0 0 1 48 438V74A10 10 0 0 1 58 64Z" transform="translate(512 0) scale(-1 1)"/>
+  </g>
+  <g fill="#3478D4">
+    <rect x="136" y="128" width="128" height="116" rx="10"/>
+    <rect x="136" y="268" width="88" height="116" rx="10"/>
+    <rect x="248" y="268" width="128" height="116" rx="10"/>
+  </g>
+  <rect x="288" y="128" width="88" height="116" rx="10" fill="#F28C28"/>
+</svg>
