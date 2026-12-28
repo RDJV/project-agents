@@ -656,9 +656,9 @@ The scan reported no migration folders although the project keeps seven migratio
 The user read this text and approved posting it. Quotes from project files: none.
 """
 
-    def feedback(self, *args, gh: int | None = 0) -> subprocess.CompletedProcess:
+    def feedback(self, *args, gh: int | None = 0, issues: list | None = None) -> subprocess.CompletedProcess:
         """Run the script with a stand-in for the GitHub CLI on the PATH: one that is signed in (0), one
-        that is not (1), or none at all (None). The real CLI is never called."""
+        that is not (1), or none at all (None). With `issues` it prints those. The real CLI is never called."""
         import os
         bin_dir = self.root.parent / f"{self.root.name}-bin"
         bin_dir.mkdir(exist_ok=True)
@@ -667,11 +667,15 @@ The user read this text and approved posting it. Quotes from project files: none
         for old in bin_dir.glob("*"):
             old.unlink()
         if gh is not None:
+            (bin_dir / "issues.json").write_text(json.dumps(issues or []) + "\n", encoding="ascii")
+            show = issues is not None
             if os.name == "nt":
-                (bin_dir / "gh.cmd").write_text(f"@exit /b {gh}\r\n", encoding="ascii")
+                say = '@type "%~dp0issues.json"\r\n' if show else ""
+                (bin_dir / "gh.cmd").write_text(f"{say}@exit /b {gh}\r\n", encoding="ascii")
             else:
-                fake = bin_dir / "gh"
-                fake.write_text(f"#!/bin/sh\nexit {gh}\n", encoding="ascii")
+                fake = bin_dir / "gh"       # shell builtins only: the PATH holds nothing else
+                say = 'while IFS= read -r l; do printf "%s\\n" "$l"; done < "${0%/*}/issues.json"\n' if show else ""
+                fake.write_text(f"#!/bin/sh\n{say}exit {gh}\n", encoding="ascii")
                 fake.chmod(0o755)
         # drafts go to an empty temp directory of the test's own, never to the real one
         env = dict(os.environ, PATH=str(bin_dir), TMP=str(self.temp_dir()), TEMP=str(self.temp_dir()),
@@ -734,6 +738,26 @@ The user read this text and approved posting it. Quotes from project files: none
         self.assertEqual(self.feedback("posted", approved, repo_issue).returncode, 0)
         self.assertIn(f"posted {repo_issue}", self.feedback("list").stdout)
         self.assertTrue(template.exists())
+
+    def test_list_finds_the_issue_of_an_old_draft_by_its_title(self):
+        folder = self.temp_dir() / "project-agents"
+        folder.mkdir()
+        old = folder / "feedback-improvement-20261201-090000.md"
+        old.write_text(self.CLEAN, encoding="utf-8")
+        url = "https://github.com/RDJV/project-agents/issues/7"
+        before = tree(folder)
+        listed = self.feedback("list", issues=[{"title": "[feedback] Scanner misses a 'migration' folder that only the tool "
+                                                         "config names", "url": url},
+                                               {"title": "Another subject", "url": url + "7"}]).stdout
+        self.assertIn(f"old format: approval unknown; an issue has this title: {url}\n", listed)
+        self.assertIn(f'posted "{old.as_posix()}" {url}\n', listed)
+        self.assertEqual(tree(folder), before)      # it only tells: whether it is the same one is the user's to say
+        for answer in ({"issues": []}, {"gh": 1}, {"gh": None}):
+            listed = self.feedback("list", **answer).stdout
+            self.assertIn("may have been posted", listed)
+            self.assertNotIn(url, listed)
+        self.assertEqual(self.feedback("posted", old, url).returncode, 0)
+        self.assertNotIn("may have been posted", self.feedback("list").stdout)
 
     def test_list_leaves_out_the_working_files_of_other_skills(self):
         folder = self.temp_dir() / "project-agents"

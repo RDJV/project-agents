@@ -419,18 +419,45 @@ def is_draft(path: Path) -> bool:
     return path.name.startswith("feedback-") or bool(KIND_RE.search(path.read_text(encoding="utf-8", errors="replace")))
 
 
-def list_drafts() -> int:
+def words_only(title: str) -> str:
+    """A title without case and punctuation: a posted title can have other quotes than its draft."""
+    return " ".join(re.findall(r"\w+", title.lower()))
+
+
+def issues_by_title(repo: str) -> dict[str, str]:
+    """title -> address of every issue in the repository; empty without a signed-in GitHub CLI. The titles come
+    here and are compared on this machine, so nothing of a draft is sent."""
+    gh = shutil.which("gh")
+    if not gh:
+        return {}
+    try:
+        out = subprocess.run([gh, "issue", "list", "--repo", repo, "--state", "all", "--limit", "1000",
+                              "--json", "title,url"], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        issues = json.loads(out.stdout or "[]") if out.returncode == 0 else []
+        return {words_only(i["title"]): i["url"] for i in issues}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def list_drafts(repo: str) -> int:
     folder = drafts_dir()
     drafts = [p for p in folder.glob("*.md") if is_draft(p)] if folder.is_dir() else []
     if not drafts:
         print(f"No drafts in {folder.as_posix()}.")
         return 0
     print(f"Drafts in {folder.as_posix()}, newest first:")
+    issues = None       # looked up once, and only when a draft may have been posted without a record of it
     for draft in sorted(drafts, key=lambda p: p.stat().st_mtime, reverse=True):
         text = draft.read_text(encoding="utf-8", errors="replace")
         title, _ = title_and_body(text)
         stamp = _dt.datetime.fromtimestamp(draft.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-        print(f"- {stamp}  {draft.name}\n    {title}\n    state: {draft_state(draft, text)}")
+        state = draft_state(draft, text)
+        if state.startswith(("old format", "linked")):
+            issues = issues_by_title(repo) if issues is None else issues
+            url = issues.get(words_only(title))
+            state += "; may have been posted" if not url else f"; an issue has this title: {url}"
+            state += f"\n    if it was posted, record it: posted \"{draft.as_posix()}\" {url or '<issue url>'}"
+        print(f"- {stamp}  {draft.name}\n    {title}\n    state: {state}")
     return 0
 
 
@@ -643,7 +670,7 @@ def main(argv: list[str]) -> int:
     utf8_stdio()
     version, repo = plugin_info()
     if argv == ["list"]:
-        return list_drafts()
+        return list_drafts(repo)
     if len(argv) == 3 and argv[0] == "posted":
         draft = Path(os.path.expanduser(argv[1].strip("'\"")))
         if not draft.is_file():

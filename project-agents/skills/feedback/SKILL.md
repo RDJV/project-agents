@@ -48,7 +48,10 @@ said yes. The commands below use `python`; on macOS and Linux that is often `pyt
    python "${CLAUDE_SKILL_DIR}/scripts/feedback.py" list
    ```
 
-   It shows every draft with its title and state. When one covers this subject, tell the user and work on that one,
+   It shows every draft with its title and state. For a draft that may have been posted without a record of it, it
+   compares the title with the issues in the plugin's repository, on this machine: with a signed-in GitHub CLI it reads
+   their titles, and it sends nothing of the draft. When an issue has the title, that subject is covered: name the
+   issue to the user, and record it with the command it prints once they confirm it is theirs. When one covers this subject, tell the user and work on that one,
    or add to it, instead of writing a second. Otherwise:
 
    ```bash
