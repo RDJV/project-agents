@@ -311,6 +311,10 @@ step and the alternatives rejected (planner), the root-cause analysis (error-inv
 The `### Report file` subsection of an agent states the naming rules and these sections in a few lines, as in the
 example in `agent-file-format.md`.
 
+**Exceptions to the finding format.** A rule about what a report may not hold (a secret in a public repository, a
+customer's name) stands in "Report file", next to the finding format, and not only under "Boundaries": an agent that
+fills in the format follows the format. A line under "Boundaries" may refer to it.
+
 **Length.** Write what a reader needs to act on: don't restate the task, don't describe how you searched, and don't
 list a finding without a file. A review report rarely needs more than 60 lines; a plan may be longer.
 

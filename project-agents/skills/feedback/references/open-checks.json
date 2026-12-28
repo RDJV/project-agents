@@ -198,6 +198,17 @@
       "when": "The project had no agents before this run, and its GitHub repository is public.",
       "pass": "The reports question listed \"ignored by git\" first, no file was in the project before the approval, and every agent has the boundary about secrets.",
       "evidence": "The order of the options; the files in `git status` just before the approval; the number of possible secrets in the scan and how many were real, without their values."
+    },
+    {
+      "id": "reviewer-gets-results",
+      "issue": 31,
+      "title": "The reviewer gets the results the main session already has",
+      "run": "retro",
+      "team": "generated",
+      "since": "1.15.5",
+      "when": "The main session ran a check that the code-reviewer can't run itself, and the generated workflow then started the code-reviewer.",
+      "pass": "The delegation named the command and its result, and no finding rests on \"not verified\" for something the main session had already tested.",
+      "evidence": "The number of such checks and of those passed on; the number of findings, and how many rest on \"not verified\"."
     }
   ]
 }

@@ -122,7 +122,9 @@ the planner reports its own `Size:` line.
 | **Medium** | Several files or one module, some design choices | Full workflow. Verify once, after all steps. |
 | **Large** | Several modules{{ or repos}}, a data migration, a breaking or security-relevant change | Full workflow. Verify after each logical group of steps. |
 
-When in doubt between two sizes, take the larger. If the user asks for a plan, always use `planner`.
+When in doubt between two sizes, take the larger. If the user asks for a plan, always use `planner`. To take a shorter
+route than the table gives, name the size and the phase you skip when you ask for approval, so the user chooses it
+knowingly.
 
 ## Phase 1: Intake
 
@@ -190,7 +192,8 @@ A reviewer whose trigger does not match is not run "to be sure".
 
 1. `test-writer`: when behavior changed, add or update tests, run them, report results. Pass the plan's `Tests:` line,
    and say when the change is a bug fix.
-2. `code-reviewer`: review the diff against the plan and the CLAUDE.md conventions.
+2. `code-reviewer`: review the diff against the plan and the CLAUDE.md conventions. Give it the command and the result of
+   each check you already ran that it can't run itself, so no finding rests on "not verified" for something you know.
 3. `security-dependency-checker`: only when a dependency manifest or lockfile changed, the diff touches
    security-sensitive code (auth, crypto, permissions, input parsing, secrets), or the reviewer reports
    `Security-sensitive: yes`. `Highest severity: critical` or `high` is blocking.

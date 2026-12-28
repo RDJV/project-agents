@@ -2900,6 +2900,24 @@ class PublicRepositoriesAndSecrets(TempProject):
             self.assertIn("none: in the return only", text)
 
 
+class RetroOfAFirstTask(unittest.TestCase):
+    """What the retro after a first real task asked for (#31)."""
+
+    def read(self, name: str) -> str:
+        return " ".join((SCRIPTS.parent / "references" / name).read_text(encoding="utf-8").split())
+
+    def test_the_workflow_passes_results_on_and_names_a_skipped_phase(self):
+        template = self.read("orchestrator-skill-template.md")
+        sizing = template.split("## Size the work first", 1)[1].split("## Phase 1", 1)[0]
+        self.assertIn("name the size and the phase you skip when you ask for approval", sizing)
+        verify = template.split("## Phase 6: Verify", 1)[1].split("## Phase 7", 1)[0]
+        self.assertIn("the command and the result of each check you already ran that it can't run itself", verify)
+
+    def test_the_contract_says_where_an_exception_to_the_format_belongs(self):
+        section = self.read("agent-contracts.md").split("## Report file", 1)[1].split("## Return format per role", 1)[0]
+        self.assertIn('stands in "Report file", next to the finding format, and not only under "Boundaries"', section)
+
+
 class AgentModels(TempProject):
     """The model and effort per agent: what is shown, and that a choice lands in every file that has to agree."""
 

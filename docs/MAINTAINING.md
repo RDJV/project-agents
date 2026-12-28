@@ -232,3 +232,6 @@ on made-up logs. Not yet run on a real project: an audit with the new rules, and
 
 Version 1.15.4 answers #29: public repositories and secrets. The secret leads and the validator's rule are covered by
 tests, among them that no value reaches the scan's output. Not yet run: a first run in a public repository.
+
+Version 1.15.5 answers #31: three rules in the workflow template and the contract. Tests hold the texts to them. Not yet
+run on a real project: a review that gets the main session's results.
