@@ -20,6 +20,7 @@ For whoever changes the plugin. Users of the plugin need only the [README](../RE
 | `project-agents/skills/feedback/` | The feedback skill: drafts an anonymous report, idea or test result for the maintainer; `references/open-checks.json` lists the changes that wait for a real run |
 | `project-agents/agents/agent-team-builder.md` | Helper agent (the `opus` alias, medium effort) that does the analysis, audits and writing |
 | `tests/` | Tests for the scripts and for the agreement between the skills, the helper and the README; not part of the installed plugin |
+| `scripts/test-docker.sh` | Runs the steps of the workflow in Linux containers, before a push; not part of the plugin |
 | `docs/logo/` | The logo as SVG, PNG and ICO, for light and dark backgrounds, and the social preview image for GitHub |
 | `project-agents/icon.png` | Copy of `docs/logo/png/avatar-512.png`, for the `icon` field in the manifest: a plugin can only point to a file inside itself |
 | `.claude/skills/process-feedback/` | For the maintainer: turns feedback issues into a reviewed plan; not part of the plugin |
@@ -48,6 +49,16 @@ names must exist, the chart in the README must name every skill, the plugin's ow
 
 `.github/workflows/tests.yml` runs the same on every push and pull request, on Windows, macOS and Linux, with Python
 3.8 where the runner still offers it and 3.13 everywhere.
+
+To run the steps of that workflow on Linux before a push, with Docker running:
+
+```bash
+scripts/test-docker.sh
+```
+
+It tests your working copy, uncommitted changes included, on Python 3.8 and 3.13 at the same time; name other versions
+as arguments. On Windows, run it from Git Bash. macOS does not run in a container: only the workflow covers it. When
+a step of the workflow changes, change the script too.
 
 ## Testing the skills themselves
 
