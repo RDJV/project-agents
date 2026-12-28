@@ -20,6 +20,8 @@ For whoever changes the plugin. Users of the plugin need only the [README](../RE
 | `project-agents/skills/feedback/` | The feedback skill: drafts an anonymous report, idea or test result for the maintainer; `references/open-checks.json` lists the changes that wait for a real run |
 | `project-agents/agents/agent-team-builder.md` | Helper agent (the `opus` alias, medium effort) that does the analysis, audits and writing |
 | `tests/` | Tests for the scripts and for the agreement between the skills, the helper and the README; not part of the installed plugin |
+| `docs/logo/` | The logo as SVG, PNG and ICO, for light and dark backgrounds, and the social preview image for GitHub |
+| `project-agents/icon.png` | Copy of `docs/logo/png/avatar-512.png`, for the `icon` field in the manifest: a plugin can only point to a file inside itself |
 | `.claude/skills/process-feedback/` | For the maintainer: turns feedback issues into a reviewed plan; not part of the plugin |
 
 ## Trying a change before a release
