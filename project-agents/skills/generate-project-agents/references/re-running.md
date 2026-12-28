@@ -24,6 +24,10 @@ Treat a later run as a refresh: scan again, compare with the manifest and the ex
 | `decisions.rejected` | The user said no earlier | Don't propose it again unless the codebase changed in a way that makes it clearly relevant; then mention it once |
 | `decisions.overrides` | The user changed a setting | Keep using their value |
 
+A repository can have become public since the last run. Check it again ("Public or not" in step 1 of the skill); when it
+is public now and the reports are committed, say so and ask whether git should ignore them from here on. Reports that
+are already in the history stay there: removing them is the user's decision.
+
 When an agent is retired, delete its file only with the user's approval, then `manifest.py forget . <path>`.
 
 ## Removing the team

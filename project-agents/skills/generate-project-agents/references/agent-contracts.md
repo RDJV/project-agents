@@ -193,10 +193,21 @@ An agent with level `never` has no `### Report file` subsection and no report pa
 - Don't guess. If information is missing, a requirement is ambiguous, or a build or test fails and the cause is
   outside your task, stop and report `Status: blocked` or `Status: needs decision` with the exact question.
 - Report only what you did and verified. Mark anything you did not check as not checked.
+- Never write the value of a secret (password, token, key, connection string) in a report or in your return. Name
+  the file, the line and the kind of secret.
 - Never overwrite or edit an earlier report. Each task gets a new report file.
 ```
 
 Leave out the last line for an agent with report level `never`.
+
+**A public repository.** A committed report is published there, and a report that points at a secret shows others where
+to look. When the repository that holds the reports is public, add this line to the agent's `### Report file`
+subsection, next to the finding format; an agent with report level `never` doesn't need it:
+
+```
+This repository is public: name a secret only in your return, never in a report, not even that there is one. When it
+is your only finding, write no report and put `none: in the return only` on the `Report:` line.
+```
 
 Add for report-only agents (planner, code-reviewer, security-dependency-checker, error-investigator,
 performance-reviewer):
@@ -319,7 +330,7 @@ Report: <path of the report file>
 ```
 
 The `Report:` line holds the path, or `none: no findings` (level `on-findings`, nothing to record), or `none` (level
-`never`), or `not written: <why>`.
+`never`), or `none: in the return only` (a secret in a public repository), or `not written: <why>`.
 
 An agent that inherits all tools ends its return with one more line, after the role's lines:
 

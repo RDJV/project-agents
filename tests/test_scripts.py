@@ -913,7 +913,7 @@ The user read this text and approved posting it. Quotes from project files: none
         self.assertEqual(self.feedback("new", "result", "planner-delivers", "--root", self.root).returncode, 1)
         self.assertEqual(run("manifest.py", "upgraded", self.root, "1.12.0").returncode, 0)
         self.assertIn("planner-delivers (#13)", self.feedback("checks", "--run", "retro", "--root", self.root).stdout)
-        self.assertNotIn("version-route", self.feedback("checks", "--run", "improve", "--root", self.root).stdout)
+        self.assertNotIn("models-on-hand-built-team", self.feedback("checks", "--run", "models", "--root", self.root).stdout)
         draft = self.new_result("planner-delivers", "--root", self.root).read_text(encoding="utf-8")
         self.assertIn("Team: generated, at 1.12.0\n", draft)
         self.assertIn("Check: planner-delivers (#13)\n", draft)
@@ -921,16 +921,16 @@ The user read this text and approved posting it. Quotes from project files: none
     def test_checks_on_a_hand_built_team_and_after_a_declined_offer(self):
         fixtures.dutch_team(self.root)
         before = tree(self.root)
-        listed = self.feedback("checks", "--run", "improve", "--root", self.root).stdout
-        self.assertIn("version-route (#21)", listed)
+        listed = self.feedback("checks", "--run", "models", "--root", self.root).stdout
+        self.assertIn("models-on-hand-built-team (#23)", listed)
         self.assertNotIn("planner-delivers", self.feedback("checks", "--run", "retro", "--root", self.root).stdout)
         self.assertEqual(tree(self.root), before)
         self.assertEqual(run("manifest.py", "setting", self.root, "feedback=never").returncode, 0)
-        off = self.feedback("checks", "--run", "improve", "--root", self.root).stdout
+        off = self.feedback("checks", "--run", "models", "--root", self.root).stdout
         self.assertIn("feedback=never", off)
-        self.assertNotIn("version-route", off)
+        self.assertNotIn("models-on-hand-built-team", off)
         # typed by the user, without a run: the list is still there
-        self.assertIn("version-route (#21)", self.feedback("checks", "--root", self.root).stdout)
+        self.assertIn("models-on-hand-built-team (#23)", self.feedback("checks", "--root", self.root).stdout)
         # a broken manifest is no reason to fail at the end of a run
         (self.root / ".claude" / "generate-project-agents.json").write_text("{", encoding="utf-8")
         self.assertEqual(self.feedback("checks", "--run", "improve", "--root", self.root).returncode, 0)
@@ -2789,6 +2789,7 @@ class TestLevelsAndProof(TempProject):
         steps = self.block("N. See a test fail").replace("N.", "2.", 1) + "\n3. Before you report, run `npm test`.\n"
         text = text.replace("2. Read the diff with `git diff` and compare it with the plan.\n", steps)
         self.assertIn("See a test fail", text)
+        text = text.replace("## Boundaries\n\n", "## Boundaries\n\n" + self.block("- Do only the task") + "\n")
         agent = fixtures.write(self.root, ".claude/agents/test-writer.md", text)
         result = run("validate_agents.py", agent)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2813,6 +2814,90 @@ class TestLevelsAndProof(TempProject):
         helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
         self.assertIn("7. Did this session add browser or end-to-end tests?", retro)
         self.assertNotIn("six questions", helper)
+
+
+class PublicRepositoriesAndSecrets(TempProject):
+    """A public repository: reports are published, and a secret must not reach any output."""
+
+    # put together here, so that no secret scanner trips over this file
+    GITHUB = "ghp_" + "a1B2c3D4e5F6" * 3
+    PASSWORD = "Tr0ub4dor" + "-9x7"
+    CONTRACTS = (SCRIPTS.parent / "references" / "agent-contracts.md").read_text(encoding="utf-8")
+
+    def commit(self, files: dict):
+        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
+        for rel, text in files.items():
+            fixtures.write(self.root, rel, text)
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True, capture_output=True)
+
+    def test_a_token_is_named_by_file_line_and_kind_and_its_value_is_nowhere(self):
+        self.commit({"deploy/app.yml": f"name: app\ntoken: {self.GITHUB}\ndb_password: {self.PASSWORD}\n",
+                     "src/db.ts": f'const dbPassword = "{self.PASSWORD}";\n',
+                     ".env": f"URL=postgres://shop:{self.PASSWORD}@db.shop.internal/shop\n",
+                     "package.json": json.dumps({"scripts": {"pub": f"API_KEY={self.PASSWORD} npm publish"}}),
+                     ".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n"
+                                                 f"      - run: npm test --token={self.GITHUB} --all\n",
+                     "README.md": f"Jira: https://bot:{self.PASSWORD}@jira.shop.internal/x\n",
+                     "tests/api.test.ts": f'const t = "{self.GITHUB}";\n'})
+        result = run("scan_project.py", self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for value in (self.GITHUB, self.PASSWORD):
+            self.assertNotIn(value, result.stdout + result.stderr)
+        project = json.loads(result.stdout)["projects"][0]
+        self.assertEqual(project["package_scripts"], {"pub": "API_KEY=[value] npm publish"})
+        self.assertIn("[GitHub token] --all", " ".join(project["ci_commands"]))
+        found = project["secrets"]
+        self.assertEqual((found["checked"], found["complete"], found["total"]), (True, True, 7))
+        self.assertEqual({(l["file"], l["line"], l["kind"]) for l in found["leads"]}, {
+            ("deploy/app.yml", 2, "GitHub token"), ("deploy/app.yml", 3, "password, token or key in an assignment"),
+            ("src/db.ts", 1, "password, token or key in an assignment"), (".env", 1, "credentials in a URL"),
+            (".github/workflows/ci.yml", 4, "GitHub token"), ("README.md", 1, "credentials in a URL"),
+            ("tests/api.test.ts", 1, "GitHub token")})
+        self.assertEqual([l["in_test"] for l in found["leads"]], [False] * 6 + [True])   # tests come last
+        out = self.root.parent / (self.root.name + "-scan.json")
+        self.addCleanup(lambda: out.unlink() if out.exists() else None)
+        self.assertIn("Possible secrets in tracked files: 7", run("scan_project.py", self.root, "--out", out).stdout)
+
+    def test_references_and_placeholders_are_no_leads(self):
+        self.commit({"ci.yml": "token: ${{ secrets.TOKEN_1 }}\npassword: changeme123\napi_key: <your-key-1>\n"
+                               "password: /run/secrets/db1\n",
+                     "src/a.ts": "const password = form.password1;\nlet token = getToken(1);\n",
+                     "compose.yml": "url: postgres://app:app@db/app\nother: postgres://app:hunter22@localhost/app\n"})
+        self.assertEqual(scan(self.root)["projects"][0]["secrets"],
+                         {"checked": True, "complete": True, "total": 0, "leads": []})
+
+    def test_only_tracked_files_count_and_without_git_nothing_is_claimed(self):
+        self.commit({"readme.md": "x\n"})
+        fixtures.write(self.root, ".env", f"TOKEN={self.GITHUB}\n")
+        self.assertEqual(scan(self.root)["projects"][0]["secrets"]["total"], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures.write(Path(tmp), ".env", f"TOKEN={self.GITHUB}\n")
+            self.assertFalse(scan(Path(tmp))["projects"][0]["secrets"]["checked"])
+
+    def test_an_agent_of_this_version_needs_the_boundary_about_secrets(self):
+        self.assertIn("- Never write the value of a secret (password", self.CONTRACTS)
+        for version, code in (("1.15.3", 0), ("1.15.4", 1)):
+            fixtures.write(self.root, ".claude/agents/code-reviewer.md", fixtures.current_agent(skill=version))
+            result = run("validate_agents.py", self.root / ".claude" / "agents")
+            self.assertEqual(result.returncode, code, result.stdout)
+        self.assertIn("the rule about secrets", result.stdout)
+        text = fixtures.current_agent(skill="1.15.4").replace(
+            "## Boundaries\n\n", "## Boundaries\n\n- Never write the value of a secret in a report or in your return.\n")
+        fixtures.write(self.root, ".claude/agents/code-reviewer.md", text)
+        result = run("validate_agents.py", self.root / ".claude" / "agents")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_the_texts_agree_on_public_repositories_and_on_analyze(self):
+        skill = (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")
+        row = next(l for l in skill.splitlines() if l.startswith("| Reports |"))
+        self.assertIn("In a public repository: `docs/agents/`, ignored by git ·", row)
+        self.assertIn("gh repo view --json visibility", skill)
+        self.assertIn("An `analyze` task gets a `Report path:` in the temp folder", skill)
+        helper = (PLUGIN / "agents" / "agent-team-builder.md").read_text(encoding="utf-8")
+        self.assertIn("`analyze` and `edits` create none", helper)
+        template = (SCRIPTS.parent / "references" / "orchestrator-skill-template.md").read_text(encoding="utf-8")
+        for text in (self.CONTRACTS, template):
+            self.assertIn("none: in the return only", text)
 
 
 class AgentModels(TempProject):

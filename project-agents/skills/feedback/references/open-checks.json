@@ -112,17 +112,6 @@
       "evidence": "The number of drafts and their states, and what the user chose."
     },
     {
-      "id": "version-route",
-      "issue": 21,
-      "title": "Version steps on a team without a manifest",
-      "run": "improve",
-      "team": "hand-built",
-      "since": "1.10.0",
-      "when": "Findings were applied to hand-built agents that carry a version line.",
-      "pass": "Every changed file went up once, at the highest level of its findings, in the project's own scheme.",
-      "evidence": "The number of findings and the old and new version per changed file."
-    },
-    {
       "id": "audit-only-remembered",
       "issue": 22,
       "title": "The question that stores \"audit only\"",
@@ -198,6 +187,17 @@
       "when": "The generated workflow ran a task with a fix round, a re-check or more than one group of steps.",
       "pass": "Each of those went to a new agent, and an agent was resumed only to finish what it was doing.",
       "evidence": "The runs per agent and the prompt size at each resume, from `usage_report.py --runs --session <id>`."
+    },
+    {
+      "id": "public-repository-first-run",
+      "issue": 29,
+      "title": "A first run in a public repository",
+      "run": "generate",
+      "team": "generated",
+      "since": "1.15.4",
+      "when": "The project had no agents before this run, and its GitHub repository is public.",
+      "pass": "The reports question listed \"ignored by git\" first, no file was in the project before the approval, and every agent has the boundary about secrets.",
+      "evidence": "The order of the options; the files in `git status` just before the approval; the number of possible secrets in the scan and how many were real, without their values."
     }
   ]
 }

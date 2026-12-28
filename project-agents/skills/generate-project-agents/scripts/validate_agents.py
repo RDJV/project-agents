@@ -16,6 +16,7 @@ from those skills), a read-only agent without maxTurns, and with --claude-md a C
 Warnings about what may not arrive: a preloaded skill that is missing, sets disable-model-invocation or
 has paths. For agents generated with plugin 1.9.0 or newer, warnings for the blocks added in that version:
 the deliver step of report-only agents and the proposed-writes rule of agents that inherit all tools.
+From 1.15.4 the boundary about secrets is required: an agent without it is an error.
 
 A project with its own report convention stores it as the manifest setting report_pattern; generated
 agents are then checked against that pattern in place of the default report path. Hand-built agents
@@ -64,6 +65,7 @@ LEVEL_RE = re.compile(r"report\s+level:\s*(always|on-findings|never)", re.I)   #
 DESCRIPTION_MAX = 300    # descriptions load into the main context of every session
 CLAUDE_MD_MAX = 200      # lines; CLAUDE.md loads into the main session and into every agent
 DELIVER_STEP = "Deliver in every run"   # the deliver step of report-only agents (contract since 1.9.0)
+SECRET_RULE = "Never write the value of a secret"   # every agent (contract since 1.15.4)
 PROPOSED_WRITES = "Proposed writes:"     # agents with connected tools return writes instead of making them
 
 
@@ -184,6 +186,10 @@ def check_contract(name: str, body: str, tools: list[str], fm: dict) -> tuple[li
                          ("Report only what you did and verified", "the verified-only rule")):
         if needle not in bounds:
             errors.append(f"Boundaries is missing {what} (copy the fixed block from agent-contracts.md)")
+    if at_least(m.group(3), (1, 15, 4)) and SECRET_RULE not in bounds:
+        # an error, unlike the blocks of 1.9.0 below: a report or a return with a secret in it can't be taken back
+        errors.append(f"Boundaries is missing the rule about secrets ('{SECRET_RULE} ...', copy it from "
+                      "agent-contracts.md)")
     if not writes and name != HELPER:
         rule = "You create and change no files" if level == "never" else "The only file you create is your report"
         if rule not in bounds:

@@ -190,6 +190,8 @@ itself.
 
 - `Team state:` from the manifest check, and the scan entry (or the path of the scan file);
 - `Language:` the confirmed language code;
+- `Repository:` public, private or unknown ("Public or not" in SKILL.md); in a public one, say before the audit that a
+  committed report is published, and ask whether git should ignore it;
 - `Report path:` when the project has its own pattern, else the report directory;
 - `Conventions:` what was confirmed so far, and which leads are still unconfirmed;
 - `Previous audit:` the path of the newest earlier audit report of this team, or `none` (see "Re-audit"), and

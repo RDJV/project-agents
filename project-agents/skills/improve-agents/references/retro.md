@@ -59,7 +59,7 @@ Choose the report path by the project's pattern when it has one (agent segment `
 ## Step 2: Analyse (the helper)
 
 Delegate a `retro` task to `project-agents:agent-team-builder` with the usual lines (project root, skill directory,
-`Language:`, `Subject:`, `Date:`, `Team state:`), the `Report path:`, your observations from step 1 under
+`Language:`, `Repository:`, `Subject:`, `Date:`, `Team state:`), the `Report path:`, your observations from step 1 under
 `Observations:`, the paths of this session's reports under `Session reports:`, and the folder of earlier retros.
 Without the helper, do it yourself. It answers these questions, each from the evidence:
 

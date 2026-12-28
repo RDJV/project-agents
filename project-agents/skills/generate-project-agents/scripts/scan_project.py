@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manifest as manifest_mod  # noqa: E402
 from _paths import (claude_code_version, command_lines, norm_path, print_commands, temp_file,  # noqa: E402
                     utf8_stdio)
+from _secrets import masked, secret_leads  # noqa: E402
 from validate_agents import as_list, parse_frontmatter  # noqa: E402
 
 IGNORED_DIRS = {
@@ -1289,6 +1290,8 @@ def scan_project(proj: Path, root: Path, skip: set[Path], max_files: int, module
                         "complete": tests_read < 2000 and not info["truncated"]},
         "guides": sorted(guides, key=lambda g: (g.count("/"), g))[:5],
     }
+    # file, line and kind of what looks like a secret in a tracked file; the value is never in the scan
+    info["secrets"] = secret_leads(proj, skip)
     readmes = [p.name for p in safe_iterdir(proj) if p.is_file() and p.name.lower().startswith("readme")]
     info["readme"] = sorted(readmes)
     hints: list[str] = []
@@ -1403,7 +1406,7 @@ def main() -> int:
             "root_agents_visible_from_repos": False,
             "root_agents_version_controlled": root_is_git,
         }
-    out["projects"] = results
+    out["projects"] = masked(results)   # quoted lines of the project never carry a secret into the scan
     out["commands"] = command_lines(root)
 
     text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
@@ -1415,6 +1418,9 @@ def main() -> int:
         print(f"Scan written to {target.resolve().as_posix()} ({mode}, {len(results)} project entries)")
         print(f"Team state: {first['team_state']} ({len(first['agents'])} agents, {len(first['skills'])} skills); "
               f"language: {first['conventions']['language']['detected'] or 'not detected'}")
+        found = sum(r["secrets"]["total"] for r in results)
+        if found:
+            print(f"Possible secrets in tracked files: {found} (file, line and kind under `secrets` per project)")
         print_commands(root)
     else:
         sys.stdout.buffer.write(text.encode("utf-8"))

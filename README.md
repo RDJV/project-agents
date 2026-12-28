@@ -65,6 +65,10 @@ Reports go to docs/agents/<agent>/, committed.
 2. Reports:    docs/agents, committed / docs/agents, ignored by git / Another folder
 ```
 
+In a public repository "ignored by git" comes first: a committed report describes weaknesses to everyone who reads the
+code. The scan also names lines in tracked files that look like a secret, without the value; it is a check on common
+patterns, not a complete secret scan.
+
 Say "use sonnet for the code-reviewer" or "drop the test-writer" and the proposal changes; the choice is stored, so
 later runs keep it.
 

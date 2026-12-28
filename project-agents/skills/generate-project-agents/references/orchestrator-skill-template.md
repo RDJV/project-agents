@@ -66,7 +66,8 @@ the ones listed (the number after `Blocking:`, `Should fix:` or `Findings:` says
 
 - `Agent: <name> v<version>`: note it; the summary lists which agent versions did the work.
 - `Report: <path>`: note it for the summary. `Report: none` means the agent had nothing to record, which is a
-  normal result. `Report: not written: <why>` means you save the agent's return to that path yourself.
+  normal result. `none: in the return only` means the return names a secret and this repository is public: tell the
+  user, and write it in no file, commit message or issue. `Report: not written: <why>` means you save the agent's return to that path yourself.
 - `Status: blocked` or `needs decision`: stop that step. Resolve the question, asking the user when it is theirs to
   decide, then delegate again. Don't work around it.
 - `Scope: larger than planned`: pause and go back to the user with what the agent found before continuing.
