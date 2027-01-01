@@ -8,6 +8,10 @@
   <meta name="color-scheme" content="light dark">
   <link rel="canonical" href="https://rdjv.github.io/project-agents/">
   <link rel="icon" href="assets/favicon.ico">
+  <script>
+    // Before the first paint, so that a saved choice does not flash the other theme.
+    try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+  </script>
   <link rel="stylesheet" href="style.css">
   <meta property="og:type" content="website">
   <meta property="og:title" content="project-agents">
@@ -21,13 +25,14 @@
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="wrap top">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/logo-wordmark-dark.svg">
-      <img src="assets/logo-wordmark.svg" alt="project-agents" width="220" height="60">
-    </picture>
+    <div class="logo">
+      <img class="for-light" src="assets/logo-wordmark.svg" alt="project-agents" width="220" height="60">
+      <img class="for-dark" src="assets/logo-wordmark-dark.svg" alt="project-agents" width="220" height="60">
+    </div>
     <nav aria-label="Links">
       <a href="https://github.com/RDJV/project-agents#readme">Documentation</a>
       <a href="https://github.com/RDJV/project-agents">GitHub</a>
+      <button type="button" id="theme" hidden></button>
     </nav>
   </header>
 
@@ -51,29 +56,30 @@
         <div class="bracket">
           <ul class="tiles">
             <li>
-              <strong>code-reviewer</strong>
-              <span>Reviews each finished step</span>
-              <small>eslint in package.json, CI runs lint</small>
-            </li>
-            <li class="accent">
               <strong>planner</strong>
-              <span>Writes the plan</span>
+              <span>Writes the plan you approve</span>
               <small>Always included</small>
             </li>
+            <li class="accent">
+              <strong>web-implementer</strong>
+              <span>Builds the steps in the web repository</span>
+              <small>web/ and api/ use different stacks</small>
+            </li>
             <li>
-              <strong>test-writer</strong>
-              <span>Tests what changed</span>
-              <small>vitest, 14 test files</small>
+              <strong>code-reviewer</strong>
+              <span>Reviews each finished step</span>
+              <small>eslint in web/, CI runs lint</small>
             </li>
             <li>
               <strong>security-dependency-checker</strong>
               <span>Checks dependencies and sensitive code</span>
-              <small>package-lock.json, auth code in src/</small>
+              <small>package-lock.json, auth code in api/</small>
             </li>
           </ul>
         </div>
-        <figcaption>An example team for a small TypeScript project, with what the scan based each choice on. It left
-          out a migration specialist, because it found no migrations.</figcaption>
+        <figcaption>Four agents from an example team, with what the scan based each choice on. This project has separate
+          web and API repositories. In a single repository there is no implementer: Claude builds the steps
+          itself.</figcaption>
       </figure>
     </section>
 
@@ -88,7 +94,8 @@
         <li>
           <h3>You get a proposal</h3>
           <p>It shows which agents it suggests, what evidence it found for each, which ones it left out, and which files
-            it will write. Say “drop the test-writer” and the proposal changes.</p>
+            it will write. Say “use a cheaper model for
+            the code-reviewer” and the proposal changes.</p>
         </li>
         <li>
           <h3>You approve, and the team is written</h3>
@@ -213,6 +220,20 @@
 
   <p class="visually-hidden" role="status" id="copy-status"></p>
   <script>
+    // The theme follows the system until the visitor chooses one; the button names the theme it switches to.
+    const root = document.documentElement, theme = document.getElementById("theme");
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : system.matches;
+    const label = () => { theme.textContent = isDark() ? "Light mode" : "Dark mode"; };
+    theme.addEventListener("click", () => {
+      root.dataset.theme = isDark() ? "light" : "dark";
+      try { localStorage.setItem("theme", root.dataset.theme); } catch {}
+      label();
+    });
+    system.addEventListener("change", label);
+    label();
+    theme.hidden = false;
+
     // Adds a copy button to each command. Without JavaScript or clipboard access the commands stay selectable text.
     if (navigator.clipboard) {
       const status = document.getElementById("copy-status");
