@@ -51,29 +51,30 @@
         <div class="bracket">
           <ul class="tiles">
             <li>
-              <strong>code-reviewer</strong>
-              <span>Reviews each finished step</span>
-              <small>eslint in package.json, CI runs lint</small>
-            </li>
-            <li class="accent">
               <strong>planner</strong>
-              <span>Writes the plan</span>
+              <span>Writes the plan you approve</span>
               <small>Always included</small>
             </li>
+            <li class="accent">
+              <strong>web-implementer</strong>
+              <span>Builds the steps in the web repository</span>
+              <small>web/ and api/ use different stacks</small>
+            </li>
             <li>
-              <strong>test-writer</strong>
-              <span>Tests what changed</span>
-              <small>vitest, 14 test files</small>
+              <strong>code-reviewer</strong>
+              <span>Reviews each finished step</span>
+              <small>eslint in web/, CI runs lint</small>
             </li>
             <li>
               <strong>security-dependency-checker</strong>
               <span>Checks dependencies and sensitive code</span>
-              <small>package-lock.json, auth code in src/</small>
+              <small>package-lock.json, auth code in api/</small>
             </li>
           </ul>
         </div>
-        <figcaption>An example team for a small TypeScript project, with what the scan based each choice on. It left
-          out a migration specialist, because it found no migrations.</figcaption>
+        <figcaption>Four agents from an example team, with what the scan based each choice on. This project has separate
+          web and API repositories. In a single repository there is no implementer: Claude builds the steps
+          itself.</figcaption>
       </figure>
     </section>
 
@@ -88,7 +89,8 @@
         <li>
           <h3>You get a proposal</h3>
           <p>It shows which agents it suggests, what evidence it found for each, which ones it left out, and which files
-            it will write. Say “drop the test-writer” and the proposal changes.</p>
+            it will write. Say “use a cheaper model for
+            the code-reviewer” and the proposal changes.</p>
         </li>
         <li>
           <h3>You approve, and the team is written</h3>
