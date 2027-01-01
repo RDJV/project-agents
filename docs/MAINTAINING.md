@@ -22,6 +22,8 @@ For whoever changes the plugin. Users of the plugin need only the [README](../RE
 | `tests/` | Tests for the scripts and for the agreement between the skills, the helper and the README; not part of the installed plugin |
 | `scripts/test-docker.sh` | Runs the steps of the workflow in Linux containers, before a push; not part of the plugin |
 | `docs/logo/` | The logo as SVG, PNG and ICO, for light and dark backgrounds, and the social preview image for GitHub |
+| `site/` | The public page, plain HTML and CSS. It says what the plugin does and leaves versions, model tables and the full command list to the README. `site/assets/` holds copies from `docs/logo/`, because only `site/` is published |
+| `.github/workflows/pages.yml` | Publishes `site/` to GitHub Pages when it changes on `main` |
 | `project-agents/icon.png` | Copy of `docs/logo/png/avatar-512.png`, for the `icon` field in the manifest: a plugin can only point to a file inside itself |
 | `.claude/skills/process-feedback/` | For the maintainer: turns feedback issues into a reviewed plan; not part of the plugin |
 

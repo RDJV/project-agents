@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>project-agents: a team of Claude Code subagents fitted to your project</title>
+  <meta name="description" content="A Claude Code plugin that scans your repository, proposes a small team of subagents and writes it once you approve.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="canonical" href="https://rdjv.github.io/project-agents/">
+  <link rel="icon" href="assets/favicon.ico">
+  <link rel="stylesheet" href="style.css">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="project-agents">
+  <meta property="og:description" content="A team of Claude Code subagents, fitted to your project.">
+  <meta property="og:url" content="https://rdjv.github.io/project-agents/">
+  <meta property="og:image" content="https://rdjv.github.io/project-agents/assets/social-preview.png">
+  <meta property="og:image:alt" content="The project-agents logo">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="wrap top">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/logo-wordmark-dark.svg">
+      <img src="assets/logo-wordmark.svg" alt="project-agents" width="220" height="60">
+    </picture>
+    <nav aria-label="Links">
+      <a href="https://github.com/RDJV/project-agents#readme">Documentation</a>
+      <a href="https://github.com/RDJV/project-agents">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="wrap hero">
+      <div class="hero-text">
+        <h1>A team of subagents, fitted to your project</h1>
+        <p class="lead">project-agents is a Claude Code plugin. It scans your repository, proposes a small team of
+          subagents, and writes it once you approve.</p>
+
+        <div class="install" id="install">
+          <p>Run these two commands inside Claude Code:</p>
+          <div class="cmd"><code>/plugin marketplace add RDJV/project-agents</code></div>
+          <div class="cmd"><code>/plugin install project-agents@project-agents-marketplace</code></div>
+          <p>Then start a new session in your project and ask:</p>
+          <div class="cmd"><code>Set up an agent team for this project</code></div>
+        </div>
+      </div>
+
+      <figure class="team">
+        <div class="bracket">
+          <ul class="tiles">
+            <li>
+              <strong>code-reviewer</strong>
+              <span>Reviews each finished step</span>
+              <small>eslint in package.json, CI runs lint</small>
+            </li>
+            <li class="accent">
+              <strong>planner</strong>
+              <span>Writes the plan</span>
+              <small>Always included</small>
+            </li>
+            <li>
+              <strong>test-writer</strong>
+              <span>Tests what changed</span>
+              <small>vitest, 14 test files</small>
+            </li>
+            <li>
+              <strong>security-dependency-checker</strong>
+              <span>Checks dependencies and sensitive code</span>
+              <small>package-lock.json, auth code in src/</small>
+            </li>
+          </ul>
+        </div>
+        <figcaption>An example team for a small TypeScript project, with what the scan based each choice on. It left
+          out a migration specialist, because it found no migrations.</figcaption>
+      </figure>
+    </section>
+
+    <section class="wrap split">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li>
+          <h3>It scans your project</h3>
+          <p>Claude looks at your stack, your commands, your CI and any agents you already have. This works for one
+            repository or a workspace with several.</p>
+        </li>
+        <li>
+          <h3>You get a proposal</h3>
+          <p>It shows which agents it suggests, what evidence it found for each, which ones it left out, and which files
+            it will write. Say “drop the test-writer” and the proposal changes.</p>
+        </li>
+        <li>
+          <h3>You approve, and the team is written</h3>
+          <p>Each agent gets a stated model, fixed boundaries and a short report format. Later runs keep the choices you
+            made.</p>
+        </li>
+        <li>
+          <h3>You work as usual</h3>
+          <p>Ask “plan ABC-123” or “implement this feature”. The workflow makes a plan, waits for your approval, builds
+            it, and runs only the reviewers that the change needs.</p>
+        </li>
+        <li>
+          <h3>The team learns from real work</h3>
+          <p>After a task, ask for a retro. It looks at what you had to correct and proposes at most five changes to the
+            agents. You pick which ones to apply.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="band">
+      <div class="wrap split">
+        <h2>What you can ask</h2>
+        <dl class="asks">
+          <div>
+            <dt>“Set up an agent team for this project”</dt>
+            <dd>Scan, proposal and, after your approval, the team. Ask again later to follow changes in your codebase.</dd>
+          </div>
+          <div>
+            <dt>“Audit the agent team of this project”</dt>
+            <dd>Already built your own agents? They are checked against your code and your own rules: stale commands,
+              missing paths, overlap. You get one report, and your agents stay as they are.</dd>
+          </div>
+          <div>
+            <dt>“Choose the models of my agents”</dt>
+            <dd>Shows what each agent runs on, with advice and the reason for it. Useful when a new Claude model is out
+              or you want a cheaper team.</dd>
+          </div>
+          <div>
+            <dt>“Make the agents of this project start lighter”</dt>
+            <dd>For projects with a large <code>CLAUDE.md</code>. Moves rules into skills, so that each agent loads only
+              the ones its role needs.</dd>
+          </div>
+          <div>
+            <dt>“Run a retro on this session”</dt>
+            <dd>What went well, what went wrong, and whether earlier changes to the agents worked.</dd>
+          </div>
+          <div>
+            <dt>“Improve the agents of this project”</dt>
+            <dd>Brings the team up to date after a plugin update, and counts the tokens your recent sessions used per
+              agent.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="wrap split">
+      <h2>What it adds to your project</h2>
+      <div>
+        <dl class="files">
+          <div>
+            <dt><code>.claude/agents/</code></dt>
+            <dd>One file per agent.</dd>
+          </div>
+          <div>
+            <dt><code>.claude/skills/&lt;project&gt;-workflow/</code></dt>
+            <dd>The workflow that plans, asks, builds and verifies.</dd>
+          </div>
+          <div>
+            <dt><code>CLAUDE.md</code></dt>
+            <dd>One marked block, so Claude knows when to delegate. The rest of the file stays yours.</dd>
+          </div>
+          <div>
+            <dt><code>.claude/generate-project-agents.json</code></dt>
+            <dd>What was written and what you chose, so it can be refreshed or removed later.</dd>
+          </div>
+          <div>
+            <dt><code>docs/agents/</code></dt>
+            <dd>The reports agents write, in this folder or another one you choose.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="wrap split">
+      <h2>You stay in control</h2>
+      <div class="prose">
+        <p><strong>Nothing changes before you say yes.</strong> You see every proposal first, and can approve all of it,
+          part of it or none of it.</p>
+        <p><strong>You can take it out again.</strong> Ask “Remove the agent team of this project”. It deletes what the
+          plugin wrote and keeps the files you edited, your own agents and the reports.</p>
+        <p><strong>Your edits are respected.</strong> When you changed an agent by hand, an update shows you the
+          difference and asks.</p>
+        <p><strong>Feedback is optional and anonymous.</strong> The plugin can draft feedback for the maintainer without
+          naming your project. You read the exact text, and nothing is posted until you approve it. If you post it, it
+          appears under your GitHub account.</p>
+      </div>
+    </section>
+
+    <section class="wrap split last">
+      <h2>Before you start</h2>
+      <div class="prose">
+        <p>You need Claude Code, and Python 3.8 or newer on your PATH. The plugin works on Windows, macOS and Linux, and
+          installs no other packages.</p>
+        <p>No <code>/plugin</code> command in your editor, or want to enable it for your whole team? See
+          <a href="https://github.com/RDJV/project-agents#install-other-routes">other ways to install</a>.</p>
+        <p>The <a href="https://github.com/RDJV/project-agents#readme">README</a> has every command, what a team costs to
+          run and how to keep that low.</p>
+        <p><a class="button" href="#install">Install project-agents</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>© 2026 Roland Ossevoort. <a href="https://github.com/RDJV/project-agents/blob/main/LICENSE">Apache License 2.0</a>.</p>
+      <nav aria-label="More">
+        <a href="https://github.com/RDJV/project-agents/blob/main/project-agents/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/RDJV/project-agents/issues">Issues</a>
+      </nav>
+    </div>
+  </footer>
+
+  <p class="visually-hidden" role="status" id="copy-status"></p>
+  <script>
+    // Adds a copy button to each command. Without JavaScript or clipboard access the commands stay selectable text.
+    if (navigator.clipboard) {
+      const status = document.getElementById("copy-status");
+      document.querySelectorAll(".cmd").forEach((row) => {
+        const text = row.querySelector("code").textContent;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Copy";
+        button.setAttribute("aria-label", "Copy: " + text);
+        button.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            button.textContent = "Copied";
+            status.textContent = "Copied to clipboard";
+          } catch {
+            getSelection().selectAllChildren(row.querySelector("code"));
+            button.textContent = "Selected";
+            status.textContent = "Could not copy; the text is selected";
+          }
+          setTimeout(() => { button.textContent = "Copy"; status.textContent = ""; }, 2000);
+        });
+        row.append(button);
+      });
+    }
+  </script>
+</body>
+</html>
