@@ -1,5 +1,6 @@
 /* Colours come from the logo: navy brackets, blue tiles, one orange tile. */
 :root {
+  color-scheme: light;
   --bg: #ffffff;
   --band: #eff3f9;
   --ink: #16233b;
@@ -11,16 +12,21 @@
   --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
 }
 
+/* Dark twice: for the system setting, and for a visitor who chose it with the button. Keep the two equal. */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1117;
-    --band: #141b26;
-    --ink: #e8edf4;
-    --muted: #a3b0c3;
-    --line: #2b3648;
-    --link: #7fb0f2;
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d1117; --band: #141b26; --ink: #e8edf4; --muted: #a3b0c3; --line: #2b3648; --link: #7fb0f2;
   }
+  :root:not([data-theme="light"]) .for-light { display: none; }
+  :root:not([data-theme="light"]) .for-dark { display: block; }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117; --band: #141b26; --ink: #e8edf4; --muted: #a3b0c3; --line: #2b3648; --link: #7fb0f2;
+}
+:root[data-theme="dark"] .for-light { display: none; }
+:root[data-theme="dark"] .for-dark { display: block; }
 
 * { box-sizing: border-box; }
 
@@ -55,8 +61,12 @@ code { font-family: var(--mono); font-size: 0.9em; font-variant-ligatures: none;
 
 /* Header */
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 2rem; padding-block: 1.25rem; }
-.top img { display: block; width: 13.75rem; height: auto; margin-left: -0.35rem; }
-nav { display: flex; gap: 1.5rem; }
+.logo img { width: 13.75rem; height: auto; margin-left: -0.35rem; }
+.for-light { display: block; }
+.for-dark { display: none; }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
+#theme { font: inherit; font-size: 0.9375rem; color: var(--ink); background: var(--band); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.85rem; cursor: pointer; }
+#theme:hover { border-color: var(--link); }
 nav a { color: inherit; }
 
 /* Hero */
